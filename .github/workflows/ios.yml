@@ -69,6 +69,33 @@ jobs:
             ARCHS=arm64 \
             CODE_SIGNING_ALLOWED=NO
 
+      - name: Build unsigned IPA for iOS devices
+        run: |
+          xcodebuild build \
+            -project iosApp/Vicu.xcodeproj \
+            -scheme Vicu \
+            -configuration Debug \
+            -destination 'generic/platform=iOS' \
+            -derivedDataPath iosApp/build \
+            ARCHS=arm64 \
+            CODE_SIGNING_ALLOWED=NO \
+            CODE_SIGNING_REQUIRED=NO
+
+          mkdir -p output/Payload
+          cp -R iosApp/build/Build/Products/Debug-iphoneos/Vicu.app \
+            output/Payload/
+
+          cd output
+          zip -qry Vicu-unsigned.ipa Payload
+
+      - name: Upload unsigned IPA
+        uses: actions/upload-artifact@v4
+        with:
+          name: Vicu-iOS-Debug
+          path: output/Vicu-unsigned.ipa
+          if-no-files-found: error
+          retention-days: 7
+
       - name: Upload test reports
         if: failure()
         uses: actions/upload-artifact@v4
