@@ -750,6 +750,14 @@
     <string name="settings_filter_excl_overdue">excl. overdue</string>
     <!-- Settings, Projects, Custom Lists: part of the one-line summary under a custom list; the parts are joined with a dot. How many projects the list reads from. -->
     <string name="settings_filter_projects">%1$d project(s)</string>
+    <!-- Settings, Projects, Custom Lists: part of the one-line summary under a custom list; the parts are joined with a dot. Subprojects of included projects are included too. -->
+    <string name="settings_filter_incl_subprojects">incl. subprojects</string>
+    <!-- Settings, Projects, Custom Lists: part of the one-line summary under a custom list; the parts are joined with a dot. Subprojects of excluded projects are excluded too. -->
+    <string name="settings_filter_excl_subprojects">excl. subprojects</string>
+    <!-- Settings, Projects, Custom Lists: part of the one-line summary under a custom list; the parts are joined with a dot. How many project categories the list filters by. -->
+    <string name="settings_filter_categories">%1$d category(s)</string>
+    <!-- Settings, Projects, Custom Lists: part of the one-line summary under a custom list; the parts are joined with a dot. Subtasks are excluded from the list. -->
+    <string name="settings_filter_excl_subtasks">excl. subtasks</string>
     <!-- Settings, Projects, Custom Lists: part of the one-line summary under a custom list; the parts are joined with a dot. How many labels the list filters by. -->
     <string name="settings_filter_labels">%1$d label(s)</string>
     <!-- Settings, Projects, Custom Lists: part of the one-line summary under a custom list; the parts are joined with a dot.  -->
@@ -788,6 +796,73 @@
     <string name="settings_tab_input">Input</string>
     <!-- Settings: the name of the fifth tab (the AI assistant). -->
     <string name="settings_tab_assistant">Assistant</string>
+    <!-- Settings, About (issue 123): the last tab of Settings. -->
+    <string name="settings_tab_about">About</string>
+    <!-- Said by a screen reader after the About tab's name when a new version is waiting. -->
+    <string name="about_tab_new_version">New version available</string>
+    <!-- Under the app's name: the version and the build number, such as "Version 3.0.2 (60)". -->
+    <string name="about_version">Version %1$s (%2$s)</string>
+    <string name="about_version_no_build">Version %1$s</string>
+    <!-- Where this copy of Vicu was installed from. -->
+    <string name="about_source_github">Installed from GitHub</string>
+    <string name="about_source_play">Installed from Google Play</string>
+    <string name="about_source_app_store">Installed from the App Store</string>
+    <string name="about_source_testflight">Installed from TestFlight</string>
+    <string name="about_source_test">Test build</string>
+    <string name="about_updates">Updates</string>
+    <string name="about_up_to_date">Vicu is up to date</string>
+    <string name="about_not_checked">Vicu has not checked for updates yet</string>
+    <string name="about_checking">Checking for updates…</string>
+    <string name="about_check_failed">Could not reach GitHub. Try again later.</string>
+    <!-- When the last check reached GitHub, such as "Checked today 9:41". -->
+    <string name="about_checked_at">Checked %1$s</string>
+    <string name="about_check_now">Check now</string>
+    <string name="about_auto_check">Tell me about new versions</string>
+    <string name="about_auto_check_description">Looks once a day on GitHub and shows a short message in the app</string>
+    <!-- The update card's title and the app-wide message announcing it, such as "Vicu 3.0.3 is available". -->
+    <string name="about_update_available">Vicu %1$s is available</string>
+    <string name="about_update_you_have">You have %1$s.</string>
+    <!-- Such as "You have 3.0.2. Released Tuesday, December 16." -->
+    <string name="about_update_you_have_released">You have %1$s. Released %2$s.</string>
+    <string name="about_read_full_notes">Read the full notes</string>
+    <string name="about_download_update">Download update</string>
+    <string name="about_skip_version">Skip this version</string>
+    <string name="about_skipped">You skipped this version. Vicu will tell you about the next one.</string>
+    <string name="about_download_note">The download opens in your browser, and Android asks before it installs the update.</string>
+    <string name="about_store_play_title">Google Play keeps Vicu up to date</string>
+    <string name="about_store_play_text">New versions arrive through Google Play, sometimes a little later than on GitHub. Vicu does not check on its own.</string>
+    <string name="about_store_play_button">Open in Google Play</string>
+    <string name="about_store_app_store_title">The App Store keeps Vicu up to date</string>
+    <string name="about_store_app_store_text">New versions arrive through the App Store, sometimes a little later than on GitHub. Vicu does not check on its own.</string>
+    <string name="about_store_app_store_button">Open in the App Store</string>
+    <string name="about_store_testflight_title">TestFlight keeps Vicu up to date</string>
+    <string name="about_store_testflight_text">New test builds arrive through TestFlight. Vicu does not check on its own.</string>
+    <string name="about_store_testflight_button">Open TestFlight</string>
+    <string name="about_test_build_title">This is a test build</string>
+    <string name="about_test_build_text">Test builds do not check for updates. A release from GitHub, Google Play or the App Store does.</string>
+    <!-- A section heading, such as "What's new in 3.0.2". -->
+    <string name="about_whats_new_in">What’s new in %1$s</string>
+    <!-- Such as "Released Tuesday, December 9". -->
+    <string name="about_released">Released %1$s</string>
+    <!-- Opens the full release notes of a version, such as "All 8 changes in 3.0.2". -->
+    <plurals name="about_all_changes">
+        <item quantity="one">The change in %2$s</item>
+        <item quantity="other">All %1$d changes in %2$s</item>
+    </plurals>
+    <!-- Opens the list of every release on GitHub. -->
+    <string name="about_all_release_notes">All release notes</string>
+    <string name="about_help">Help and details</string>
+    <string name="about_server">Server</string>
+    <!-- The server's Vikunja version, such as "Vikunja 2.4.1". -->
+    <string name="about_server_version">Vikunja %1$s</string>
+    <string name="about_copy_details">Copy details for a bug report</string>
+    <string name="about_copy_details_description">The version, where it came from, your phone and the Vikunja version</string>
+    <string name="about_details_copied">Details copied</string>
+    <string name="about_report_problem">Report a problem or ask for a feature</string>
+    <string name="about_source_code">Source code</string>
+    <string name="about_privacy_policy">Privacy policy</string>
+    <!-- The action of the message that announces a new version; opens Settings, About. -->
+    <string name="about_notice_action">What’s new</string>
     <!-- Settings, General, Preferences, Week starts on: the title of the setting. -->
     <string name="settings_week_start_title">Week starts on</string>
     <!-- Settings, General, Preferences, Week starts on: the text under the title. -->
@@ -1294,12 +1369,30 @@
     <string name="settings_bottom_bar_title">Bottom Bar</string>
     <!-- Settings, General: Bottom Bar: the text under the title. -->
     <string name="settings_bottom_bar_description">Customize the last 3 slots. Inbox always stays first.</string>
+    <!-- Settings, General: Bottom Bar: the text under the title when the second row is on. -->
+    <string name="settings_bottom_bar_description_two_rows">Customize the 3 slots on each row. Inbox always stays first.</string>
     <!-- Settings, General: Bottom Bar: a switch. -->
     <string name="settings_bottom_bar_colors">Smart list colours</string>
     <!-- Settings, General: Bottom Bar: under that switch. -->
     <string name="settings_bottom_bar_colors_description">Draw the Inbox, Today, Upcoming and Anytime icons in their own colours</string>
     <!-- Settings, General: Bottom Bar: a button. -->
     <string name="settings_bottom_bar_reset">Reset to Defaults</string>
+    <!-- Settings, General: Bottom Bar: a switch that adds a second set of three slots to the bar. -->
+    <string name="settings_bottom_bar_second_row">Second row</string>
+    <!-- Settings, General: Bottom Bar: under that switch. -->
+    <string name="settings_bottom_bar_second_row_description">Swipe the bar or hold Inbox to switch</string>
+    <!-- Settings, General: Bottom Bar: a button that lists the first row's slots below it. -->
+    <string name="settings_bottom_bar_first_row_tab">First row</string>
+    <!-- Settings, General: Bottom Bar: a button that lists the second row's slots below it. -->
+    <string name="settings_bottom_bar_second_row_tab">Second row</string>
+    <!-- The bottom bar: the message shown once, when the bar first has a second row. -->
+    <string name="bottom_bar_swipe_hint">Swipe the bar for your second row</string>
+    <!-- The bottom bar: the button of that message, which closes it. -->
+    <string name="bottom_bar_got_it">Got it</string>
+    <!-- The bottom bar: what TalkBack offers on Inbox (its long-press action) to bring up the second row. -->
+    <string name="bottom_bar_show_second_row">Show second row</string>
+    <!-- The bottom bar: the same action while the second row shows. -->
+    <string name="bottom_bar_show_first_row">Show first row</string>
     <!-- Settings, General: Plan: the section title. -->
     <string name="settings_plan_title">Plan</string>
     <!-- Settings, General: Plan: a switch. -->
@@ -1435,10 +1528,18 @@
     <string name="settings_display_count">Show task count</string>
     <!-- Settings, Projects: Display: under that switch. -->
     <string name="settings_display_count_description">How many open tasks each project has, next to it in the drawer</string>
+    <!-- Settings, Projects: Display: a switch shown when Show task count is on. -->
+    <string name="settings_display_count_include_subprojects">Include subprojects in task count</string>
+    <!-- Settings, Projects: Display: under that switch. -->
+    <string name="settings_display_count_include_subprojects_description">Count open tasks from subprojects in each parent project</string>
     <!-- Settings, Projects: Display: a switch; while on, a project's list and the Inbox end with a row that lists its completed tasks. -->
     <string name="settings_show_done_title">Show completed tasks</string>
     <!-- Settings, Projects: Display: under that switch. -->
     <string name="settings_show_done_description">Each project ends with a Completed row you can open.</string>
+    <!-- Settings, Projects: Display: a switch; while on, Anytime hides tasks that have a due date. -->
+    <string name="settings_anytime_exclude_dated_title">Hide dated tasks in Anytime</string>
+    <!-- Settings, Projects: Display: under that switch. -->
+    <string name="settings_anytime_exclude_dated_description">Anytime shows only tasks without a due date.</string>
     <!-- Settings, Projects: Review: the heading. -->
     <string name="settings_review_title">Review</string>
     <!-- Settings, Projects: Review: a switch. -->
@@ -1460,6 +1561,19 @@
     </plurals>
     <!-- Settings, Projects: Labels: the header of the list. -->
     <string name="settings_labels_title">Labels</string>
+    <!-- Settings, Projects: Labels: row that opens the label sort picker. -->
+    <string name="settings_labels_sort">Sort labels</string>
+    <!-- Settings, Projects: Labels: shown under the sort row when Manual is chosen. -->
+    <string name="settings_labels_hint_manual">Long-press a label to reorder.</string>
+    <!-- Settings, Projects: Labels: title of the label sort dialog. -->
+    <string name="settings_dialog_label_order">Sort labels</string>
+    <!-- Label order choices (Settings, Projects, Labels). -->
+    <string name="shared_label_order_title">A to Z</string>
+    <string name="shared_label_order_title_desc">Z to A</string>
+    <string name="shared_label_order_newest">Newest first</string>
+    <string name="shared_label_order_oldest">Oldest first</string>
+    <string name="shared_label_order_manual">Manual</string>
+    <string name="shared_label_order_note">Applies to the drawer, Settings, and label pickers on every device.</string>
     <!-- Settings, Projects: Labels: shown when there is none. -->
     <string name="settings_labels_empty">No labels yet</string>
     <!-- Settings, Projects: Custom Lists: the header of the list. -->
@@ -1907,10 +2021,10 @@
     <string name="plan_day_leftovers_note">Unfinished tasks from before. Nothing moves on its own: decide each one, or skip.</string>
     <!-- Plan my day: shown while the assistant is working on suggestions. -->
     <string name="plan_day_asking">Asking for suggestions…</string>
-    <!-- Plan my day, Leftovers: chip that applies all the assistant's suggestions at once; %d is how many. -->
+    <!-- Plan my day, Leftovers: chip that applies all the assistant's suggestions at once; %1$d is how many. -->
     <plurals name="plan_day_apply_suggestions">
         <item quantity="one">Apply the suggestion</item>
-        <item quantity="other">Apply the %d suggestions</item>
+        <item quantity="other">Apply the %1$d suggestions</item>
     </plurals>
     <!-- Plan my day, Leftovers: shown when there are no leftover tasks. -->
     <string name="plan_day_nothing_left">Nothing left over.</string>
@@ -1932,14 +2046,12 @@
     <string name="plan_day_inbox">Inbox</string>
     <!-- Plan my day, Choose: heading above the tasks due in the coming days. -->
     <string name="plan_day_coming_up">Coming up</string>
-    <!-- Plan my day, Choose: shown when the picked project has no other open task. -->
-    <string name="plan_day_nothing_open">Nothing else open in this project.</string>
     <!-- Plan my day, Choose: what a screen reader says for the length chip of a task; %1$s is the task's title, %2$s the length, e.g. "30m". -->
     <string name="plan_day_length_desc">Length of %1$s: %2$s. Change it.</string>
     <!-- Plan my day, Choose: how many tasks are picked. -->
     <plurals name="plan_day_meter_tasks">
-        <item quantity="one">%d task</item>
-        <item quantity="other">%d tasks</item>
+        <item quantity="one">%1$d task</item>
+        <item quantity="other">%1$d tasks</item>
     </plurals>
     <!-- Plan my day, Choose: the meter; %1$s is the number of tasks ("3 tasks"), %2$s the time to place, %3$s the free time. -->
     <string name="plan_day_meter_line">%1$s · %2$s to place · %3$s free</string>
@@ -1961,10 +2073,34 @@
     <string name="plan_day_no_suggestions">No suggestions: %1$s</string>
     <!-- Plan my day, Choose: said when the assistant failed without saying why. -->
     <string name="plan_day_no_suggestions_silent">No suggestions: the model did not answer.</string>
-    <!-- Plan my day, Choose: label beside the project picker. -->
-    <string name="plan_day_from_project">From a project</string>
-    <!-- Plan my day, Choose: the project picker's button while no project is picked. -->
-    <string name="plan_day_pick_one">Pick one</string>
+    <!-- Plan my day, Choose: heading above ticked tasks that are in no group above and not on the list shown under Add more. -->
+    <string name="plan_day_added">Added</string>
+    <!-- Plan my day, Choose: heading of the last part, where more tasks can be found and ticked. -->
+    <string name="plan_day_add_more">Add more</string>
+    <!-- Plan my day, Choose: the find field under Add more; it searches the titles of every open task. -->
+    <string name="plan_day_find">Find any open task</string>
+    <!-- Plan my day, Choose: under the find field, how many open tasks it found. -->
+    <plurals name="plan_day_found">
+        <item quantity="one">%1$d open task matches, in every project.</item>
+        <item quantity="other">%1$d open tasks match, in every project.</item>
+    </plurals>
+    <!-- Plan my day, Choose: under the find field when nothing matches. -->
+    <string name="plan_day_nothing_found">No open task matches.</string>
+    <!-- Plan my day, Choose: on a found task that is already in a group above; %1$s is the group, e.g. "Coming up" or "Today". -->
+    <string name="plan_day_found_in">In %1$s above</string>
+    <!-- Plan my day, Choose: shown when the list picked under Add more has nothing that is not already above. -->
+    <string name="plan_day_nothing_more">Nothing else open here.</string>
+    <!-- Plan my day, Choose: button under Add more; %1$d is how many more it shows (at most 10), %2$d how many are not shown yet. The quantity follows %2$d. -->
+    <plurals name="plan_day_show_more">
+        <item quantity="one">Show %1$d more · %2$d left</item>
+        <item quantity="other">Show %1$d more · %2$d left</item>
+    </plurals>
+    <!-- Plan my day, Choose: chip under Add more that lists the open tasks without a due date. -->
+    <string name="plan_day_list_no_date">No date</string>
+    <!-- Plan my day, Choose: chip under Add more that lists the open tasks due in the seven days after the day planned. -->
+    <string name="plan_day_list_next_seven">Next 7 days</string>
+    <!-- Plan my day, Choose: chip under Add more that opens the project picker while no project is picked. -->
+    <string name="plan_day_list_project">Project</string>
     <!-- Plan my day, Choose: the item that clears the project picked. -->
     <string name="plan_day_none">None</string>
     <!-- Plan my day, Arrange: choice that lays the draft out in the assistant's order. -->
@@ -2033,8 +2169,8 @@
     <string name="plan_event_deleted">Event deleted</string>
     <!-- Plan, snackbar: events were imported from a calendar file. -->
     <plurals name="plan_events_imported">
-        <item quantity="one">Imported %d event</item>
-        <item quantity="other">Imported %d events</item>
+        <item quantity="one">Imported %1$d event</item>
+        <item quantity="other">Imported %1$d events</item>
     </plurals>
     <!-- Plan, snackbar: the file picked could not be read. -->
     <string name="plan_msg_file_unreadable">Could not read that file</string>
@@ -2150,7 +2286,7 @@
     <string name="picker_project_no_match">No project matches</string>
     <!-- Line under a subproject in the project picker. %1$s is the name of its parent project. -->
     <string name="picker_project_in_parent">in %1$s</string>
-    <!-- Title of the repeat picker dialog. -->
+    <!-- Title of the repeat picker sheet. -->
     <string name="picker_repeat_title">Repeat</string>
     <!-- Repeat choice. -->
     <string name="picker_repeat_daily">Daily</string>
@@ -2161,19 +2297,164 @@
     <!-- Repeat choice. -->
     <string name="picker_repeat_yearly">Yearly</string>
     <!-- Repeat choice that lets the person set the interval. -->
-    <string name="picker_repeat_custom">Custom</string>
-    <!-- Line at the top of the repeat picker that says what the task repeats now. %1$s is the repeat in words, for example Every 2 weeks. -->
-    <string name="picker_repeat_current">Current: %1$s</string>
-    <!-- Label of the interval field of a custom repeat. -->
-    <string name="picker_repeat_every">Every</string>
-    <!-- Error under the interval field of a custom repeat. -->
-    <string name="picker_repeat_interval_error">Enter a number from 1 to 365</string>
-    <!-- Unit choice of a custom repeat. -->
-    <string name="picker_repeat_days">Days</string>
-    <!-- Unit choice of a custom repeat. -->
-    <string name="picker_repeat_weeks">Weeks</string>
-    <!-- Checkbox in the repeat picker: the next date counts from the day the task is completed. -->
-    <string name="picker_repeat_from_completion">Repeat from completion date</string>
+    <string name="picker_repeat_custom">Custom…</string>
+    <!-- Title of the custom repeat builder view. -->
+    <string name="picker_repeat_custom_title">Custom repeat</string>
+    <!-- Subtitle on the Custom row when Pro repeat rules are available. -->
+    <string name="picker_repeat_custom_hint_pro">Interval, from completion, ends, catch up</string>
+    <!-- Subtitle on the Custom row when Pro is off. -->
+    <string name="picker_repeat_custom_hint_basic">Interval &amp; from completion</string>
+    <!-- Destructive action to stop repeating. -->
+    <string name="picker_repeat_dont_repeat">Don't repeat</string>
+    <!-- Destructive action at the bottom of the custom repeat builder. -->
+    <string name="picker_repeat_remove">Remove repeat</string>
+    <!-- Section heading above the frequency controls. -->
+    <string name="picker_repeat_every_heading">REPEAT EVERY</string>
+    <!-- Unit choice of a custom repeat (day/days). -->
+    <plurals name="picker_repeat_unit_day">
+        <item quantity="one">Day</item>
+        <item quantity="other">Days</item>
+    </plurals>
+    <!-- Unit choice of a custom repeat (week/weeks). -->
+    <plurals name="picker_repeat_unit_week">
+        <item quantity="one">Week</item>
+        <item quantity="other">Weeks</item>
+    </plurals>
+    <!-- Unit choice of a custom repeat (month). -->
+    <string name="picker_repeat_unit_month">Month</string>
+    <!-- Unit choice of a custom repeat (year/years). -->
+    <plurals name="picker_repeat_unit_year">
+        <item quantity="one">Year</item>
+        <item quantity="other">Years</item>
+    </plurals>
+    <!-- Label beside the interval stepper for days. %1$d is the interval. -->
+    <plurals name="picker_repeat_every_days">
+        <item quantity="one">Every %1$d day</item>
+        <item quantity="other">Every %1$d days</item>
+    </plurals>
+    <!-- Label beside the interval stepper for weeks. %1$d is the interval. -->
+    <plurals name="picker_repeat_every_weeks">
+        <item quantity="one">Every %1$d week</item>
+        <item quantity="other">Every %1$d weeks</item>
+    </plurals>
+    <!-- Label beside the disabled interval stepper for monthly repeat. -->
+    <string name="picker_repeat_every_month_fixed">Every 1 month (fixed)</string>
+    <!-- Label beside the interval stepper for years. %1$d is the interval. -->
+    <plurals name="picker_repeat_every_years">
+        <item quantity="one">Every %1$d year</item>
+        <item quantity="other">Every %1$d years</item>
+    </plurals>
+    <!-- Accessibility label for decreasing the repeat interval. -->
+    <string name="picker_repeat_decrease_interval">Decrease interval</string>
+    <!-- Accessibility label for increasing the repeat interval. -->
+    <string name="picker_repeat_increase_interval">Increase interval</string>
+    <!-- Section heading above the anchor choice (due date vs completion). -->
+    <string name="picker_repeat_from_heading">REPEAT FROM</string>
+    <!-- Anchor option: repeat on a fixed schedule from the due date. -->
+    <string name="picker_repeat_anchor_due">Due date</string>
+    <!-- Subtitle for the Due date anchor option. -->
+    <string name="picker_repeat_anchor_due_sub">Fixed schedule</string>
+    <!-- Subtitle for the Due date anchor option when monthly is chosen. -->
+    <string name="picker_repeat_anchor_due_monthly">Same calendar day</string>
+    <!-- Anchor option: repeat relative to completion date. -->
+    <string name="picker_repeat_anchor_completion">Completion</string>
+    <!-- Subtitle for the Completion anchor option. -->
+    <string name="picker_repeat_anchor_completion_sub">After you finish</string>
+    <!-- Subtitle for the disabled Completion option when monthly is chosen. -->
+    <string name="picker_repeat_anchor_not_monthly">Not for monthly</string>
+    <!-- Note shown in the summary banner when no due date is set on the task. -->
+    <string name="picker_repeat_no_due_hint">Add a due date on the task to start the schedule.</string>
+    <!-- Preset hint for Daily. -->
+    <string name="picker_repeat_hint_daily">Every day</string>
+    <!-- Preset hint for Weekly when a due date is set. %1$s is the weekday name. -->
+    <string name="picker_repeat_hint_weekly_day">Every %1$s</string>
+    <!-- Preset hint for Weekly when no due date is set. -->
+    <string name="picker_repeat_hint_weekly">Every 7 days</string>
+    <!-- Preset hint for Monthly when a due date is set. %1$s is the ordinal day. -->
+    <string name="picker_repeat_hint_monthly_day">On the %1$s</string>
+    <!-- Preset hint for Monthly when no due date is set. -->
+    <string name="picker_repeat_hint_monthly">Same day each month</string>
+    <!-- Preset hint for Yearly when no due date is set. -->
+    <string name="picker_repeat_hint_yearly">Every 365 days</string>
+    <!-- Summary frequency: every day. -->
+    <string name="picker_repeat_summary_every_day">every day</string>
+    <!-- Summary frequency: every N days. -->
+    <string name="picker_repeat_summary_every_days">every %1$d days</string>
+    <!-- Summary frequency: every week. -->
+    <string name="picker_repeat_summary_every_week">every week</string>
+    <!-- Summary frequency: every N weeks. -->
+    <string name="picker_repeat_summary_every_weeks">every %1$d weeks</string>
+    <!-- Summary frequency: every week on a weekday. %1$s is the weekday name. -->
+    <string name="picker_repeat_summary_every_week_on">every week on %1$s</string>
+    <!-- Summary frequency: every N weeks on a weekday. %1$d is count, %2$s is weekday. -->
+    <string name="picker_repeat_summary_every_weeks_on">every %1$d weeks on %2$s</string>
+    <!-- Summary frequency: every month on a day. %1$s is the ordinal day. -->
+    <string name="picker_repeat_summary_every_month_on">every month on the %1$s</string>
+    <!-- Summary frequency: every month without a due date. -->
+    <string name="picker_repeat_summary_every_month">every month on the same date</string>
+    <!-- Summary frequency: every year on a date. %1$s is the short month and day. -->
+    <string name="picker_repeat_summary_every_year_on">every year on %1$s</string>
+    <!-- Summary frequency: every year without a due date. -->
+    <string name="picker_repeat_summary_every_year">every year</string>
+    <!-- Summary frequency: every N years. -->
+    <string name="picker_repeat_summary_every_years">every %1$d years</string>
+    <!-- Summary completion interval for days. -->
+    <plurals name="picker_repeat_summary_completion_day">
+        <item quantity="one">1 day</item>
+        <item quantity="other">%1$d days</item>
+    </plurals>
+    <!-- Summary completion interval for weeks. -->
+    <plurals name="picker_repeat_summary_completion_week">
+        <item quantity="one">1 week</item>
+        <item quantity="other">%1$d weeks</item>
+    </plurals>
+    <!-- Summary completion interval for years. -->
+    <plurals name="picker_repeat_summary_completion_year">
+        <item quantity="one">1 year</item>
+        <item quantity="other">%1$d years</item>
+    </plurals>
+    <!-- Summary sentence for due-date anchored repeat. %1$s is the frequency. -->
+    <string name="picker_repeat_summary_from_due">Repeats %1$s</string>
+    <!-- Summary sentence for completion-anchored repeat. %1$s is the interval. -->
+    <string name="picker_repeat_summary_from_completion">Repeats %1$s after you complete it</string>
+    <!-- Compact label suffix for completion-anchored repeat. -->
+    <string name="picker_repeat_chip_after_done">%1$s · after done</string>
+    <!-- Compact label suffix for Pro count end. -->
+    <string name="picker_repeat_chip_times_left">%1$s (%2$d left)</string>
+    <!-- Compact label suffix for Pro date end. -->
+    <string name="picker_repeat_chip_until">%1$s · until %2$s</string>
+    <!-- Pro badge label on the Ends section. -->
+    <string name="pro_repeat_badge">PRO</string>
+    <!-- Pro repeat section heading: when the repeat stops. -->
+    <string name="pro_repeat_ends">ENDS</string>
+    <!-- Pro repeat end option: never stops. -->
+    <string name="pro_repeat_never">Never</string>
+    <!-- Pro repeat end option: stops on a date. -->
+    <string name="pro_repeat_on_date">On date</string>
+    <!-- Pro repeat end option: stops after a count. -->
+    <string name="pro_repeat_after">After</string>
+    <!-- Label for the end date row. -->
+    <string name="pro_repeat_last_day">Last day</string>
+    <!-- Label for the remaining times stepper. -->
+    <string name="pro_repeat_times_including">Times (incl. this one)</string>
+    <!-- Accessibility label for decreasing remaining repeat count. -->
+    <string name="pro_repeat_decrease_count">Decrease times</string>
+    <!-- Accessibility label for increasing remaining repeat count. -->
+    <string name="pro_repeat_increase_count">Increase times</string>
+    <!-- Pro repeat toggle: skip missed dates when completed late. -->
+    <string name="pro_repeat_skip_missed">Skip missed dates</string>
+    <!-- Subtitle for Skip missed dates when active. -->
+    <string name="pro_repeat_skip_missed_hint">Jump ahead when completed late</string>
+    <!-- Subtitle for Skip missed dates when disabled under Completion anchor. -->
+    <string name="pro_repeat_skip_missed_completion_hint">Always counts from completion</string>
+    <!-- Summary suffix for Pro end date. %1$s is the formatted date. -->
+    <string name="pro_repeat_summary_until">, until %1$s</string>
+    <!-- Summary suffix when 1 occurrence remains. -->
+    <string name="pro_repeat_summary_final">, final occurrence</string>
+    <!-- Summary suffix when multiple occurrences remain. -->
+    <string name="pro_repeat_summary_times_total">, %1$d times total</string>
+    <!-- Summary suffix when Skip missed dates is enabled. -->
+    <string name="pro_repeat_summary_skips_missed">skips missed dates</string>
     <!-- Title of the dialog that adds a relation between tasks. -->
     <string name="picker_relation_title">Relation</string>
     <!-- Label of the search field in the relation dialog. -->
@@ -2600,6 +2881,10 @@
     <string name="entry_chip_remove_flag">Remove flag</string>
     <!-- Screen reader label of the cross on a chip under the title field of the editor; it removes what the chip shows. -->
     <string name="entry_chip_remove_request">Remove request</string>
+    <!-- Chip for a promise you made to a known person read from text. %1$s is their name. -->
+    <string name="entry_chip_for_person">For %1$s</string>
+    <!-- Chip for who a promise was made to read from text. %1$s is their name. -->
+    <string name="entry_chip_requester">Promised to %1$s</string>
     <!-- Chip for a repeat read from the typed text. %1$d is the number of days. -->
     <plurals name="entry_chip_every_day">
         <item quantity="one">Every day</item>
@@ -2996,6 +3281,28 @@
         <item quantity="one">%1$d included</item>
         <item quantity="other">%1$d included</item>
     </plurals>
+    <!-- List editor: switch under project filter when mode is include. -->
+    <string name="custom_list_include_subprojects">Include subprojects</string>
+    <!-- List editor: switch under project filter when mode is exclude. -->
+    <string name="custom_list_exclude_subprojects">Also exclude subprojects</string>
+    <!-- List editor: heading above the project category filter. -->
+    <string name="custom_list_categories">Project categories</string>
+    <!-- List editor: summary of the category filter. -->
+    <string name="custom_list_categories_none_excluded">None excluded</string>
+    <!-- List editor: summary of the category filter. -->
+    <string name="custom_list_categories_all">All categories</string>
+    <!-- List editor: summary of the category filter. %1$d is how many categories. -->
+    <plurals name="custom_list_categories_excluded">
+        <item quantity="one">%1$d excluded</item>
+        <item quantity="other">%1$d excluded</item>
+    </plurals>
+    <!-- List editor: summary of the category filter. %1$d is how many categories. -->
+    <plurals name="custom_list_categories_included">
+        <item quantity="one">%1$d included</item>
+        <item quantity="other">%1$d included</item>
+    </plurals>
+    <!-- List editor: label for a selected category that was deleted or is no longer available. -->
+    <string name="custom_list_category_unavailable">Unavailable category</string>
     <!-- List editor: label of the due date choice. -->
     <string name="custom_list_due_filter">Due date filter</string>
     <!-- List editor: switch. -->
@@ -3045,6 +3352,8 @@
     <string name="custom_list_project_unavailable">Unavailable project (uses Inbox)</string>
     <!-- List editor: switch. -->
     <string name="custom_list_include_done">Include completed</string>
+    <!-- List editor: switch. -->
+    <string name="custom_list_exclude_subtasks">Exclude subtasks</string>
     <!-- List editor: switch. -->
     <string name="custom_list_include_today">Include today from all projects</string>
     <!-- List editor: note on a list imported from a project view. -->
@@ -3140,7 +3449,7 @@
     <!-- Task order dialog: follow the default order. %1$s is the name of that order. -->
     <string name="shared_order_default">Default (%1$s)</string>
     <!-- Task order dialog: note under the choices. -->
-    <string name="shared_order_note">Tasks can be dragged in Manual, and undated ones in Due date, then manual.</string>
+    <string name="shared_order_drag_note">In Manual you can drag every task. In Due date, then manual you can drag tasks with the same due date, and tasks without one.</string>
     <!-- Task order choice. -->
     <string name="shared_order_due_date_first">Due date, then manual</string>
     <!-- Task order choice. -->
@@ -3568,8 +3877,6 @@
         <item quantity="one">Completed, %1$d task</item>
         <item quantity="other">Completed, %1$d tasks</item>
     </plurals>
-    <!-- Project screen and Inbox: under the opened Completed row when the project has no completed tasks. -->
-    <string name="project_completed_empty">No completed tasks yet</string>
     <!-- Project screen and Inbox: the button under the listed completed tasks that lists the next older ones. -->
     <string name="project_completed_show_more">Show more</string>
     <!-- Screen reader label of the button that opens the project options menu. -->
@@ -5237,4 +5544,99 @@
     <string name="selection_task_gone">Task is no longer available</string>
     <!-- A bulk action's reason when something went wrong that has no words of its own. -->
     <string name="selection_unexpected_error">Unexpected error</string>
+    <!-- Project menu: toggle marking a project as a standalone list (hidden from passive views). -->
+    <string name="project_menu_standalone">Standalone list</string>
+    <!-- Drawer and Settings: screen-reader label for the muted eye-off mark on a standalone list. -->
+    <string name="project_standalone_badge">Standalone list</string>
+    <!-- Project menu and Completed row: reopen all completed tasks in the project and its sections. -->
+    <string name="project_menu_uncheck_all">Uncheck all</string>
+    <!-- Confirmation dialog title for Uncheck all. -->
+    <string name="project_uncheck_all_title">Uncheck all tasks?</string>
+    <!-- Confirmation dialog confirm button for Uncheck all. -->
+    <string name="project_uncheck_all_confirm">Uncheck all</string>
+    <!-- Confirmation dialog body for Uncheck all when only the project itself has completed tasks; %1$d is count, %2$s is project title. -->
+    <plurals name="project_uncheck_all_question">
+        <item quantity="one">Uncheck %1$d completed task in “%2$s”?</item>
+        <item quantity="other">Uncheck %1$d completed tasks in “%2$s”?</item>
+    </plurals>
+    <!-- Confirmation dialog body for Uncheck all when sections are included; %1$d is count, %2$s is project title. -->
+    <plurals name="project_uncheck_all_question_sections">
+        <item quantity="one">Uncheck %1$d completed task in “%2$s” and its sections?</item>
+        <item quantity="other">Uncheck %1$d completed tasks in “%2$s” and its sections?</item>
+    </plurals>
+    <!-- Snackbar after Uncheck all finishes; %1$d is count, %2$s is project title. -->
+    <plurals name="project_uncheck_all_done">
+        <item quantity="one">Unchecked %1$d task in “%2$s”</item>
+        <item quantity="other">Unchecked %1$d tasks in “%2$s”</item>
+    </plurals>
+    <!-- Snackbar when Uncheck all finds no completed tasks. -->
+    <string name="project_uncheck_all_none">No completed tasks to uncheck</string>
+    <!-- Assistant button card (Vicu as the phone's assistant): title after a task was added. %1$s is "Inbox" or the project's name. -->
+    <string name="assistant_added_to">Added to %1$s</string>
+    <!-- Assistant button card: under "Didn't catch that" or a failure. -->
+    <string name="assistant_nothing_added">Nothing was added.</string>
+    <!-- Assistant button: read aloud through headphones after an add. %1$s is the task's title. -->
+    <string name="assistant_read_back">Added: %1$s</string>
+    <!-- Assistant button: read aloud through headphones after an add. %1$s is the task's title, %2$s its date, as "tomorrow 9:00". -->
+    <string name="assistant_read_back_due">Added: %1$s, %2$s</string>
+    <!-- Assistant button: toast after unlocking when Over the lock screen is on, explaining no local speech model is installed. -->
+    <string name="assistant_unlock_needs_model">To add tasks over the lock screen, download a speech model in Settings, Assistant.</string>
+    <!-- Assistant button: toast after unlocking when Over the lock screen is on, explaining microphone access is needed. -->
+    <string name="assistant_unlock_needs_mic">To add tasks over the lock screen, allow the microphone while using the app.</string>
+    <!-- Assistant button: toast after unlocking when Over the lock screen is on, explaining on-device speech is unavailable on this device. -->
+    <string name="assistant_unlock_local_unavailable">Over the lock screen needs on-device speech, which is not available on this device.</string>
+    <!-- Settings, Input: section for Vicu as the phone's digital assistant app (Android). -->
+    <string name="settings_assistant_button">Assistant button</string>
+    <!-- Settings, Input, Assistant button: the system role. Below it the name of the app that holds it. -->
+    <string name="settings_assistant_button_app">Digital assistant app</string>
+    <!-- Settings, Input, Assistant button: no app holds the digital assistant role. -->
+    <string name="settings_assistant_button_app_none">None</string>
+    <!-- Settings, Input, Assistant button: opens the system's Default apps screen. -->
+    <string name="settings_assistant_button_change">Change</string>
+    <!-- Settings, Input, Assistant button: the voice button of a Bluetooth headset. -->
+    <string name="settings_assistant_button_headset">Headset button</string>
+    <!-- Settings, Input, Assistant button: Vicu answers the headset's voice button. -->
+    <string name="settings_assistant_button_headset_vicu">Vicu answers it, also over the lock screen</string>
+    <!-- Settings, Input, Assistant button: another app answers the headset's voice button. %1$s is its name. -->
+    <string name="settings_assistant_button_headset_other">%1$s answers it. Tap Change, clear its defaults under Open by default, then return to set up Vicu</string>
+    <!-- Settings, Input, Assistant button: the phone asks each time which app answers the headset's voice button. -->
+    <string name="settings_assistant_button_headset_not_chosen">Not chosen yet. Tap Set up and choose Vicu, Always</string>
+    <!-- Settings, Input, Assistant button: button that makes the phone ask which app answers the headset's voice button. -->
+    <string name="settings_assistant_button_set_up">Set up</string>
+    <!-- Settings, Input, Assistant button: heading of the choice of what a press does. -->
+    <string name="settings_assistant_button_pressed">When it is pressed</string>
+    <!-- Settings, Input, Assistant button: a press adds a task by voice. -->
+    <string name="settings_assistant_button_add">Add a task</string>
+    <!-- Settings, Input, Assistant button: under Add a task. -->
+    <string name="settings_assistant_button_add_description">Say it, Vicu adds it</string>
+    <!-- Settings, Input, Assistant button: a press opens Ask with the microphone on. -->
+    <string name="settings_assistant_button_talk">Talk to Ask</string>
+    <!-- Settings, Input, Assistant button: under Talk to Ask. -->
+    <string name="settings_assistant_button_talk_description">When unlocked; locked, adds a task</string>
+    <!-- Settings, Input, Assistant button: switch for adding a task without unlocking. -->
+    <string name="settings_assistant_button_lock">Over the lock screen</string>
+    <!-- Settings, Input, Assistant button: under Over the lock screen. -->
+    <string name="settings_assistant_button_lock_description">Add without unlocking. Nothing else shows.</string>
+    <!-- Settings, Input, Assistant button: under Over the lock screen, when on-device speech cannot run on this phone. -->
+    <string name="settings_assistant_button_lock_no_local_speech">Needs on-device speech, which is not available on this device. The phone asks for an unlock first.</string>
+    <!-- Settings, Input, Assistant button: under Over the lock screen, when no speech model is on the phone. -->
+    <string name="settings_assistant_button_lock_needs_model">Needs a speech model on the phone. Without one the phone asks for an unlock first.</string>
+    <!-- Settings, Input, Assistant button: under Over the lock screen, when the microphone was not allowed yet. -->
+    <string name="settings_assistant_button_lock_needs_mic">Allow the microphone while using the app. Until then the phone asks for an unlock first.</string>
+    <!-- Settings, Input, Assistant button: under Over the lock screen, when the microphone was refused or revoked. -->
+    <string name="settings_assistant_button_lock_mic_denied">Allow the microphone while using the app in app settings. Until then the phone asks for an unlock first.</string>
+    <!-- Settings, Input, Assistant button: opens Settings, Assistant, where speech models are downloaded. -->
+    <string name="settings_assistant_button_open_hearing">Speech models</string>
+    <!-- Settings, Input, Assistant button: asks for the microphone permission directly from Settings. -->
+    <string name="settings_assistant_button_allow_mic">Allow microphone</string>
+    <!-- Settings, Input, Assistant button: opens Android's App info screen for Vicu to allow the microphone. -->
+    <string name="settings_assistant_button_open_app_settings">Open app settings</string>
+    <!-- Settings, Input, Assistant button: switch for the tones at the start and the end. -->
+    <string name="settings_assistant_button_tones">Tones</string>
+    <!-- Settings, Input, Assistant button: switch for the buzz at the start and the end. -->
+    <string name="settings_assistant_button_vibrate">Vibrate</string>
+    <!-- Settings, Input, Assistant button: switch for reading the added task aloud. -->
+    <string name="settings_assistant_button_read_back">Read the task back</string>
+    <!-- Settings, Input, Assistant button: under Read the task back. -->
+    <string name="settings_assistant_button_read_back_description">Through headphones only</string>
 </resources>

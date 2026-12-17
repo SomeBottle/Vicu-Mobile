@@ -2,6 +2,12 @@ package com.rendyhd.vicu.ui.screens.settings
 
 import com.rendyhd.vicu.resources.Res
 import com.rendyhd.vicu.resources.work_project_menu
+import com.rendyhd.vicu.resources.project_menu_standalone
+import com.rendyhd.vicu.data.repository.StandaloneProjectsSource
+import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
+import org.koin.compose.koinInject
 import org.jetbrains.compose.resources.stringResource
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxSize
@@ -29,6 +35,7 @@ import androidx.compose.ui.Modifier
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
 import androidx.compose.ui.unit.dp
+import com.rendyhd.vicu.domain.model.Label
 import com.rendyhd.vicu.domain.model.Project
 import org.koin.compose.viewmodel.koinViewModel
 import com.rendyhd.vicu.ui.components.task.moveCustomActions
@@ -41,6 +48,7 @@ import com.rendyhd.vicu.ui.navigation.droppedPlace
 import com.rendyhd.vicu.ui.navigation.indexOfCategory
 import com.rendyhd.vicu.ui.navigation.indexOfProject
 import com.rendyhd.vicu.ui.navigation.levelSiblings
+import com.rendyhd.vicu.ui.navigation.moveItem
 import com.rendyhd.vicu.ui.navigation.moveProjectItem
 import com.rendyhd.vicu.ui.navigation.visibleProjectRows
 import com.rendyhd.vicu.ui.navigation.withoutDescendants
@@ -65,6 +73,14 @@ import com.rendyhd.vicu.i18n.UiText
 
 private const val PROJECT_KEY_PREFIX = "settings_project/"
 private const val CATEGORY_KEY_PREFIX = "settings_category/"
+private const val LABEL_KEY_PREFIX = "settings_label/"
+
+/** The lazy item key of a reorderable label's row in Settings (Manual label sort). */
+internal fun settingsLabelKey(labelId: Long): String = "$LABEL_KEY_PREFIX$labelId"
+
+/** The label a lazy item [key] stands for, or null for any other row. */
+internal fun settingsLabelId(key: Any?): Long? =
+    (key as? String)?.takeIf { it.startsWith(LABEL_KEY_PREFIX) }?.removePrefix(LABEL_KEY_PREFIX)?.toLongOrNull()
 
 /** The lazy item key of an active project's row: the rows that can be dragged. */
 internal fun settingsProjectKey(projectId: Long): String = "$PROJECT_KEY_PREFIX$projectId"
@@ -104,18 +120,38 @@ internal fun ProjectsTab(
     val haptic = LocalHapticFeedback.current
     val sharedRoutines = rememberSharedRoutineLookup()
     val work = rememberWorkMarking()
+    val standaloneSource: StandaloneProjectsSource = koinInject()
+    val standaloneIds by standaloneSource.standaloneIds.collectAsStateWithLifecycle(emptySet())
+    val standaloneScope = rememberCoroutineScope()
+    val setStandalone: (Project, Boolean) -> Unit = { project, want ->
+        standaloneScope.launch { standaloneSource.setStandalone(project, want) }
+    }
     var liveItems by remember { mutableStateOf<List<ProjectListItem>?>(null) }
+    var liveLabels by remember { mutableStateOf<List<Label>?>(null) }
     val items = liveItems ?: projectItems
+    val labels = liveLabels ?: state.labels
     val reorderState = rememberReorderableLazyListState(listState) { from, to ->
-        val sourceId = settingsProjectId(from.key) ?: return@rememberReorderableLazyListState
-        val current = liveItems ?: projectItems
-        val targetIndex = settingsCategoryId(to.key)?.let { current.indexOfCategory(it) }
-            ?: settingsProjectId(to.key)?.let { current.indexOfProject(it) }
-            ?: return@rememberReorderableLazyListState
-        val moved = moveProjectItem(current, sourceId, targetIndex)
-        if (moved != null) {
-            liveItems = moved
-            haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) // a reorder step (design-system-v1, haptics)
+        val sourceProjectId = settingsProjectId(from.key)
+        if (sourceProjectId != null) {
+            val current = liveItems ?: projectItems
+            val targetIndex = settingsCategoryId(to.key)?.let { current.indexOfCategory(it) }
+                ?: settingsProjectId(to.key)?.let { current.indexOfProject(it) }
+                ?: return@rememberReorderableLazyListState
+            val moved = moveProjectItem(current, sourceProjectId, targetIndex)
+            if (moved != null) {
+                liveItems = moved
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) // a reorder step (design-system-v1, haptics)
+            }
+            return@rememberReorderableLazyListState
+        }
+        val sourceLabelId = settingsLabelId(from.key)
+        val targetLabelId = settingsLabelId(to.key)
+        if (state.labelOrder.canReorder && sourceLabelId != null && targetLabelId != null) {
+            val moved = moveItem(liveLabels ?: state.labels, sourceLabelId.toString(), targetLabelId.toString()) { it.id.toString() }
+            if (moved != null) {
+                liveLabels = moved
+                haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick)
+            }
         }
     }
 
@@ -144,6 +180,8 @@ internal fun ProjectsTab(
             openDialog = openDialog,
             sharedRoutines = sharedRoutines,
             work = work,
+            standaloneIds = standaloneIds,
+            onSetStandalone = setStandalone,
         )
         archivedProjectsSection(state, archivedExpanded, onArchivedExpandedChange, viewModel, openDialog, sharedRoutines)
         item(key = "projects_divider") {
@@ -151,7 +189,17 @@ internal fun ProjectsTab(
         }
         displaySection(state, viewModel, openDialog)
         reviewSection(state, viewModel, openDialog)
-        labelsSection(state, viewModel, openDialog)
+        labelsSection(
+            state = state,
+            labels = labels,
+            reorderState = reorderState,
+            onLabelDragStopped = { labelId ->
+                liveLabels?.let { dropped -> viewModel.reorderLabel(labelId, dropped.map { it.id }) }
+                liveLabels = null
+            },
+            viewModel = viewModel,
+            openDialog = openDialog,
+        )
         customListsSection(state, viewModel, openDialog, savedFilters)
         item(key = "projects_tab_bottom_spacer") {
             Spacer(modifier = Modifier.height(32.dp))
@@ -196,9 +244,12 @@ internal fun projectMenuItems(
     onAddCategoryAbove: (() -> Unit)? = null,
     /** "Work project" (contract 22.7): its label and whether it is ticked, and what a tap does; none while Work and Personal is off. */
     workProject: WorkProjectChoice? = null,
+    /** "Standalone list" (contract 25.2): its label, whether it is ticked, and toggle; null for Inbox. */
+    standaloneList: WorkProjectChoice? = null,
 ): List<RowMenuItem> = buildList {
     add(RowMenuItem(UiText.Res(Res.string.common_edit), onClick = onEdit))
     workProject?.let { add(RowMenuItem(UiText.Raw(it.label), checked = it.isWork, onClick = it.onToggle)) }
+    standaloneList?.let { add(RowMenuItem(UiText.Raw(it.label), checked = it.isWork, onClick = it.onToggle)) }
     add(RowMenuItem(UiText.Res(Res.string.settings_projects_add_subproject), onClick = onAddSubproject))
     onMoveToCategory?.let { add(RowMenuItem(UiText.Res(CategoryLabels.MOVE_TO), onClick = it)) }
     onAddCategoryAbove?.let { add(RowMenuItem(UiText.Res(CategoryLabels.ADD_ABOVE), onClick = it)) }
@@ -220,6 +271,8 @@ private fun LazyListScope.projectsSection(
     openDialog: (SettingsDialog) -> Unit,
     sharedRoutines: (Long) -> List<String>,
     work: WorkMarking,
+    standaloneIds: Set<Long>,
+    onSetStandalone: (Project, Boolean) -> Unit,
 ) {
     item(key = "projects_header") {
         SectionTitle(
@@ -291,6 +344,8 @@ private fun LazyListScope.projectsSection(
                 val topLevel = ProjectCategories.isTopLevel(project, state.projects, state.inboxProjectId)
                 val workLabel = stringResource(Res.string.work_project_menu)
                 val isWork = work.enabled && project.id in work.projects
+                val standaloneLabel = stringResource(Res.string.project_menu_standalone)
+                val isStandalone = !isInbox && project.id in standaloneIds
                 LongPressReorderableRow(
                     reorderState = reorderState,
                     key = settingsProjectKey(project.id),
@@ -302,6 +357,7 @@ private fun LazyListScope.projectsSection(
                         depth = row.depth,
                         isInbox = isInbox,
                         isWork = isWork,
+                        isStandalone = isStandalone,
                         onEdit = clickGuard.guarded { openDialog(SettingsDialog.ProjectEditor(project.id)) },
                         menuItems = projectMenuItems(
                             project = project,
@@ -319,6 +375,11 @@ private fun LazyListScope.projectsSection(
                             },
                             workProject = if (work.enabled && !isInbox) {
                                 WorkProjectChoice(workLabel, isWork) { work.setProject(project.id, !isWork, state.projects) }
+                            } else {
+                                null
+                            },
+                            standaloneList = if (!isInbox) {
+                                WorkProjectChoice(standaloneLabel, isStandalone) { onSetStandalone(project, !isStandalone) }
                             } else {
                                 null
                             },

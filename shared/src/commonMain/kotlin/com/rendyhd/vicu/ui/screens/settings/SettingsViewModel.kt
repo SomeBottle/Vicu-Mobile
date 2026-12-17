@@ -9,7 +9,10 @@ import com.rendyhd.vicu.auth.SessionCleanup
 import com.rendyhd.vicu.auth.SignOutResult
 import com.rendyhd.vicu.auth.TokenStorage
 import com.rendyhd.vicu.data.local.BehaviorPrefs
+import com.rendyhd.vicu.data.repository.LabelOrderPreferences
 import com.rendyhd.vicu.data.repository.TaskOrderPreferences
+import com.rendyhd.vicu.domain.model.LabelOrder
+import com.rendyhd.vicu.domain.model.LabelOrderSettings
 import com.rendyhd.vicu.domain.model.TaskOrder
 import com.rendyhd.vicu.domain.model.TaskOrderSettings
 import com.rendyhd.vicu.data.local.BehaviorPrefsStore
@@ -58,6 +61,7 @@ import com.rendyhd.vicu.ui.navigation.topLevelGroupOf
 import com.rendyhd.vicu.util.ProjectCategory
 import com.rendyhd.vicu.util.ProjectCategoryState
 import com.rendyhd.vicu.ui.navigation.buildProjectTree
+import com.rendyhd.vicu.ui.navigation.orderedBy
 import com.rendyhd.vicu.ui.navigation.reorderSiblings
 import com.rendyhd.vicu.ui.navigation.siblingIds
 import com.rendyhd.vicu.ui.navigation.visibleProjectRows
@@ -70,6 +74,7 @@ import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.combine
 import kotlinx.coroutines.flow.first
+import kotlinx.coroutines.flow.flowOf
 import kotlinx.coroutines.flow.map
 import kotlinx.coroutines.flow.stateIn
 import kotlinx.coroutines.flow.update
@@ -96,6 +101,8 @@ import com.rendyhd.vicu.i18n.UiText
 data class SettingsUiState(
     // Task order: the global choice and the projects with their own
     val taskOrders: TaskOrderSettings = TaskOrderSettings(),
+    // Label sort order (section 26)
+    val labelOrder: LabelOrder = LabelOrder.DEFAULT,
     // General
     val username: String = "",
     val email: String = "",
@@ -127,6 +134,9 @@ data class SettingsUiState(
     // Bottom Bar
     val bottomBarSlots: List<BottomBarSlot> = BottomBarSlot.DEFAULT_SLOTS,
     val bottomBarSmartListColors: Boolean = true,
+    /** The second row's slots (kept while it is off) and whether it is on. */
+    val bottomBarSecondRow: List<BottomBarSlot> = emptyList(),
+    val bottomBarSecondRowEnabled: Boolean = false,
     // Widget
     val widgetSmartAdd: Boolean = true,
     val widgetContextNav: Boolean = true,
@@ -141,7 +151,11 @@ data class SettingsUiState(
     // Messages
     val error: UiText? = null,
     val successMessage: UiText? = null,
-)
+) {
+    /** The second row as the bar shows it: its slots while it is on, else none. */
+    val bottomBarShownSecondRow: List<BottomBarSlot>
+        get() = if (bottomBarSecondRowEnabled && bottomBarSecondRow.size == BottomBarSlot.ROW_SIZE) bottomBarSecondRow else emptyList()
+}
 
 private data class UserInfo(
     val username: String = "",
@@ -187,6 +201,13 @@ private data class PrefsGroup(
     val logbookPrefs: LogbookPrefs,
 )
 
+private data class OrderAndRoutineGroup(
+    val routineVisibility: RoutineVisibility,
+    val taskOrders: TaskOrderSettings,
+    val labelOrders: LabelOrderSettings,
+    val pendingLabels: List<Long>?,
+)
+
 class SettingsViewModel(
     private val authManager: AuthManager,
     private val tokenStorage: TokenStorage,
@@ -211,6 +232,8 @@ class SettingsViewModel(
     private val syncCursor: SyncCursorStore,
     private val projectActions: ProjectActions,
     private val taskOrderPreferences: TaskOrderPreferences,
+    /** Synced label sort order (contract 26); none in older tests. */
+    private val labelOrderPreferences: LabelOrderPreferences? = null,
     /** Work and Personal (contract 22.1): deleting the work label clears it; none in tests. */
     private val workMode: WorkModeSource? = null,
 ) : ViewModel() {
@@ -219,6 +242,8 @@ class SettingsViewModel(
     private val _userInfo = MutableStateFlow(UserInfo())
     private val _vikunjaUrl = MutableStateFlow("")
     private val _inboxProjectId = MutableStateFlow<Long?>(null)
+    /** A label order just dropped in Settings, kept on show until the synced prefs catch up. */
+    private val pendingLabelOrder = MutableStateFlow<List<Long>?>(null)
 
     init {
         loadAccountInfo()
@@ -272,15 +297,26 @@ class SettingsViewModel(
         PrefsGroup(widget, behaviorPrefs, reviewPrefs, logbookPrefs)
     }
 
+    private val labelOrderSettings = labelOrderPreferences?.settings ?: flowOf(LabelOrderSettings())
+
     val uiState: StateFlow<SettingsUiState> = combine(
         content,
         sync,
         account,
         prefs,
-        combine(routinePrefsStore.visibility, taskOrderPreferences.settings) { visibility, orders -> visibility to orders },
-    ) { c, s, a, p, (routineVisibility, taskOrders) ->
+        combine(
+            routinePrefsStore.visibility,
+            taskOrderPreferences.settings,
+            labelOrderSettings,
+            pendingLabelOrder,
+        ) { visibility, orders, labelOrders, pendingLabels ->
+            OrderAndRoutineGroup(visibility, orders, labelOrders, pendingLabels)
+        },
+    ) { c, s, a, p, (routineVisibility, taskOrders, labelOrders, pendingLabels) ->
+        val sortedLabels = labelOrders.sort(c.labels)
         SettingsUiState(
             taskOrders = taskOrders,
+            labelOrder = labelOrders.order,
             username = a.userInfo.username,
             email = a.userInfo.email,
             authMethod = a.userInfo.authMethod,
@@ -288,7 +324,7 @@ class SettingsViewModel(
             inboxProjectId = a.inboxProjectId,
             themeMode = s.themeMode,
             nlpConfig = s.nlpConfig,
-            labels = c.labels.sortedBy { it.title.lowercase() },
+            labels = pendingLabels?.let { orderedBy(sortedLabels, it) { label -> label.id } } ?: sortedLabels,
             customLists = c.customLists,
             customListSyncStatus = c.customListSync,
             projects = c.projects.filter { !it.isArchived },
@@ -306,6 +342,8 @@ class SettingsViewModel(
             isOnline = s.isOnline,
             bottomBarSlots = a.bottomBar.slots,
             bottomBarSmartListColors = a.bottomBar.smartListColors,
+            bottomBarSecondRow = a.bottomBar.secondRow,
+            bottomBarSecondRowEnabled = a.bottomBar.secondRowEnabled,
             widgetSmartAdd = p.widget.smartAdd,
             widgetContextNav = p.widget.contextNav,
             widgetVoiceButton = p.widget.voiceButton,
@@ -608,6 +646,31 @@ class SettingsViewModel(
 
     // --- Labels ---
 
+    /** Sets the synced label sort order (section 26). */
+    fun setLabelOrder(order: LabelOrder) {
+        pendingLabelOrder.value = null
+        viewModelScope.launch { labelOrderPreferences?.setOrder(order) }
+    }
+
+    /** Saves the manual label order after a drag or Move up / Move down in Settings (section 26.3). */
+    fun reorderLabel(movedId: Long, idsInNewOrder: List<Long>) {
+        val state = uiState.value
+        if (!state.labelOrder.canReorder) return
+        val current = state.labels.map { it.id }
+        val newOrder = idsInNewOrder.distinct().filter { it in current }
+        if (movedId !in newOrder || newOrder == current) return
+        val prefs = labelOrderPreferences ?: return
+
+        pendingLabelOrder.value = newOrder
+        viewModelScope.launch {
+            prefs.setManualOrder(newOrder)
+            withTimeoutOrNull(PENDING_ORDER_TIMEOUT_MS) {
+                labelOrderSettings.first { it.sort(state.labels).map { label -> label.id } == newOrder }
+            }
+            pendingLabelOrder.update { if (it == newOrder) null else it }
+        }
+    }
+
     fun createLabel(name: String, hexColor: String) {
         viewModelScope.launch {
             val label = Label(id = 0, title = name, hexColor = hexColor)
@@ -660,6 +723,13 @@ class SettingsViewModel(
             bottomBarPrefsStore.updateSlot(index, slot)
             _messages.update { null to UiText.Res(Res.string.settings_msg_bottom_bar_updated) }
         }
+    }
+
+    /** Turns the bar's second row on or off; the first time on, it starts with lists the first row lacks. */
+    fun setBottomBarSecondRow(enabled: Boolean) {
+        val state = uiState.value
+        val seed = BottomBarSlot.secondRowSeed(state.bottomBarSlots, state.customLists.map { it.id })
+        viewModelScope.launch { bottomBarPrefsStore.setSecondRowEnabled(enabled, seed) }
     }
 
     fun setBottomBarSmartListColors(enabled: Boolean) {
@@ -820,6 +890,26 @@ class SettingsViewModel(
         viewModelScope.launch { behaviorPrefsStore.setSwipeLeft(action) }
     }
 
+    fun setAssistantPress(press: com.rendyhd.vicu.voice.AssistantPress) {
+        viewModelScope.launch { behaviorPrefsStore.setAssistantPress(press) }
+    }
+
+    fun setAssistantOverLockScreen(enabled: Boolean) {
+        viewModelScope.launch { behaviorPrefsStore.setAssistantOverLockScreen(enabled) }
+    }
+
+    fun setAssistantTones(enabled: Boolean) {
+        viewModelScope.launch { behaviorPrefsStore.setAssistantTones(enabled) }
+    }
+
+    fun setAssistantVibrate(enabled: Boolean) {
+        viewModelScope.launch { behaviorPrefsStore.setAssistantVibrate(enabled) }
+    }
+
+    fun setAssistantReadBack(enabled: Boolean) {
+        viewModelScope.launch { behaviorPrefsStore.setAssistantReadBack(enabled) }
+    }
+
     fun setKeepEntryOpen(enabled: Boolean) {
         viewModelScope.launch { behaviorPrefsStore.setKeepEntryOpen(enabled) }
     }
@@ -868,6 +958,10 @@ class SettingsViewModel(
 
     fun setShowProjectTaskCount(enabled: Boolean) {
         viewModelScope.launch { behaviorPrefsStore.setShowProjectTaskCount(enabled) }
+    }
+
+    fun setIncludeSubprojectTaskCount(enabled: Boolean) {
+        viewModelScope.launch { behaviorPrefsStore.setIncludeSubprojectTaskCount(enabled) }
     }
 
     fun setPlannerEnabled(enabled: Boolean) {

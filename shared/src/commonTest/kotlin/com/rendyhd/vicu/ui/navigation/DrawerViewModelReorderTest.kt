@@ -6,9 +6,13 @@ import com.rendyhd.vicu.auth.InMemoryTokenStorage
 import com.rendyhd.vicu.auth.RecordingAuthHooks
 import com.rendyhd.vicu.data.local.BehaviorPrefsStore
 import com.rendyhd.vicu.data.local.BottomBarPrefsStore
+import com.rendyhd.vicu.data.local.DrawerFoldPrefsStore
 import com.rendyhd.vicu.data.local.LabelOrderPrefsStore
 import com.rendyhd.vicu.data.local.ReviewPrefsStore
 import com.rendyhd.vicu.data.repository.InMemoryPreferencesDataStore
+import com.rendyhd.vicu.data.repository.InMemorySyncedEntries
+import com.rendyhd.vicu.data.repository.LabelOrderPreferences
+import com.rendyhd.vicu.domain.model.LabelOrder
 import com.rendyhd.vicu.domain.model.CustomList
 import com.rendyhd.vicu.domain.model.CustomListFilter
 import com.rendyhd.vicu.domain.model.CustomListSyncStatus
@@ -95,6 +99,7 @@ class DrawerViewModelReorderTest {
         val lists: RecordingCustomLists,
         val labels: FakeLabelRepository,
         val labelOrder: LabelOrderPrefsStore,
+        val labelOrderPrefs: LabelOrderPreferences,
         val shown: MutableList<String>,
         val viewModel: DrawerViewModel,
         private val authScope: CoroutineScope,
@@ -117,6 +122,7 @@ class DrawerViewModelReorderTest {
         projects: List<Project> = emptyList(),
         lists: List<CustomList> = emptyList(),
         labels: List<Label> = emptyList(),
+        folds: DrawerFoldPrefsStore? = null,
     ): Rig {
         val authScope = CoroutineScope(SupervisorJob())
         val auth = AuthManager(
@@ -134,6 +140,7 @@ class DrawerViewModelReorderTest {
         val listRepo = RecordingCustomLists(lists)
         val labelRepo = FakeLabelRepository(labels)
         val labelOrder = LabelOrderPrefsStore(InMemoryPreferencesDataStore())
+        val labelOrderPrefs = LabelOrderPreferences(InMemorySyncedEntries())
         val vm = DrawerViewModel(
             projectRepository = projectRepo,
             labelRepository = labelRepo,
@@ -149,10 +156,12 @@ class DrawerViewModelReorderTest {
             appMessages = messages,
             progressSource = FakeProjectProgressSource(),
             projectActions = testProjectActions(projectRepo, auth),
+            labelOrderPreferences = labelOrderPrefs,
+            drawerFolds = folds,
         )
         backgroundScope.launch { vm.uiState.collect { } }
         runCurrent()
-        return Rig(projectRepo, listRepo, labelRepo, labelOrder, shown, vm, authScope)
+        return Rig(projectRepo, listRepo, labelRepo, labelOrder, labelOrderPrefs, shown, vm, authScope)
     }
 
     // --- projects ---
@@ -335,6 +344,46 @@ class DrawerViewModelReorderTest {
         rig.close()
     }
 
+    @Test
+    fun `what was folded is still folded the next time the app starts`() = runTest {
+        val folds = DrawerFoldPrefsStore(InMemoryPreferencesDataStore())
+        val projects = listOf(project(1), project(10, parent = 1), project(2))
+        val first = rig(projects, folds = folds)
+        first.viewModel.toggleTagsExpanded()
+        first.viewModel.toggleListsExpanded()
+        first.viewModel.toggleListsExpanded()
+        first.viewModel.toggleProjectCollapsed(1)
+        first.viewModel.toggleCategoryCollapsed("work")
+        runCurrent()
+        assertEquals(false, first.state.tagsExpanded)
+        first.close()
+
+        val second = rig(projects, folds = folds)
+
+        assertEquals(false, second.state.tagsExpanded)
+        assertEquals(true, second.state.listsExpanded, "folded and opened again")
+        assertEquals(true, second.state.projectsExpanded, "never touched")
+        assertEquals(listOf(1L, 2L), second.rowIds)
+        assertEquals(setOf("work"), second.state.collapsedCategoryIds)
+        second.close()
+    }
+
+    @Test
+    fun `folded projects cleared with the account open again while the app runs`() = runTest {
+        val folds = DrawerFoldPrefsStore(InMemoryPreferencesDataStore())
+        val rig = rig(listOf(project(1), project(10, parent = 1)), folds = folds)
+        rig.viewModel.toggleProjectsExpanded()
+        rig.viewModel.toggleProjectCollapsed(1)
+        runCurrent()
+
+        folds.clearAccount()
+        runCurrent()
+
+        assertEquals(emptySet(), rig.state.collapsedProjectIds)
+        assertEquals(false, rig.state.projectsExpanded, "the section is this device's choice")
+        rig.close()
+    }
+
     // --- custom lists ---
 
     @Test
@@ -376,14 +425,31 @@ class DrawerViewModelReorderTest {
     // --- labels ---
 
     @Test
-    fun `a dragged label is stored in the label order`() = runTest {
+    fun `a dragged label is ignored unless label order is manual`() = runTest {
         val rig = rig(labels = listOf(Label(id = 1, title = "a"), Label(id = 2, title = "b"), Label(id = 3, title = "c")))
+        assertEquals(listOf(1L, 2L, 3L), rig.state.labels.map { it.id })
+        assertTrue(!rig.state.canReorderLabels)
+
+        rig.viewModel.reorderLabel(movedId = 3, idsInNewOrder = listOf(3, 1, 2))
+        runCurrent()
+
+        assertEquals(emptyList(), rig.labelOrderPrefs.settings.first().manualIds)
+        assertEquals(listOf(1L, 2L, 3L), rig.state.labels.map { it.id })
+        rig.close()
+    }
+
+    @Test
+    fun `a dragged label is stored in the synced label order when manual`() = runTest {
+        val rig = rig(labels = listOf(Label(id = 1, title = "a"), Label(id = 2, title = "b"), Label(id = 3, title = "c")))
+        rig.labelOrderPrefs.setOrder(LabelOrder.MANUAL)
+        runCurrent()
+        assertTrue(rig.state.canReorderLabels)
         assertEquals(listOf(1L, 2L, 3L), rig.state.labels.map { it.id })
 
         rig.viewModel.reorderLabel(movedId = 3, idsInNewOrder = listOf(3, 1, 2))
         runCurrent()
 
-        assertEquals(listOf(3L, 1L, 2L), rig.labelOrder.getOrder().first())
+        assertEquals(listOf(3L, 1L, 2L), rig.labelOrderPrefs.settings.first().manualIds)
         assertEquals(listOf(3L, 1L, 2L), rig.state.labels.map { it.id })
         rig.close()
     }
@@ -391,11 +457,13 @@ class DrawerViewModelReorderTest {
     @Test
     fun `a label dropped where it was is not stored`() = runTest {
         val rig = rig(labels = listOf(Label(id = 1, title = "a"), Label(id = 2, title = "b")))
+        rig.labelOrderPrefs.setOrder(LabelOrder.MANUAL)
+        runCurrent()
 
         rig.viewModel.reorderLabel(movedId = 1, idsInNewOrder = listOf(1, 2))
         runCurrent()
 
-        assertEquals(emptyList(), rig.labelOrder.getOrder().first())
+        assertEquals(emptyList(), rig.labelOrderPrefs.settings.first().manualIds)
         rig.close()
     }
 }

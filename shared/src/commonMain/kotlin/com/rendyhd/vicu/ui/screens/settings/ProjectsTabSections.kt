@@ -26,7 +26,10 @@ import androidx.compose.runtime.getValue
 import androidx.compose.runtime.rememberCoroutineScope
 import androidx.compose.ui.Alignment
 import androidx.lifecycle.compose.collectAsStateWithLifecycle
+import com.rendyhd.vicu.data.repository.AnytimePreferences
 import com.rendyhd.vicu.data.repository.ProjectShowDonePreferences
+import com.rendyhd.vicu.resources.settings_anytime_exclude_dated_description
+import com.rendyhd.vicu.resources.settings_anytime_exclude_dated_title
 import com.rendyhd.vicu.resources.settings_show_done_description
 import com.rendyhd.vicu.resources.settings_show_done_title
 import kotlinx.coroutines.launch
@@ -44,6 +47,8 @@ import com.rendyhd.vicu.resources.nav_inbox
 import com.rendyhd.vicu.resources.settings_dialog_days
 import com.rendyhd.vicu.resources.settings_display_count
 import com.rendyhd.vicu.resources.settings_display_count_description
+import com.rendyhd.vicu.resources.settings_display_count_include_subprojects
+import com.rendyhd.vicu.resources.settings_display_count_include_subprojects_description
 import com.rendyhd.vicu.resources.settings_display_own_order
 import com.rendyhd.vicu.resources.settings_display_own_order_reset
 import com.rendyhd.vicu.resources.settings_display_progress
@@ -61,6 +66,8 @@ import com.rendyhd.vicu.resources.settings_inbox_exclude_dated_description
 import com.rendyhd.vicu.resources.settings_inbox_not_set
 import com.rendyhd.vicu.resources.settings_inbox_project
 import com.rendyhd.vicu.resources.settings_labels_empty
+import com.rendyhd.vicu.resources.settings_labels_hint_manual
+import com.rendyhd.vicu.resources.settings_labels_sort
 import com.rendyhd.vicu.resources.settings_labels_title
 import com.rendyhd.vicu.resources.settings_lists_empty
 import com.rendyhd.vicu.resources.settings_lists_pending
@@ -78,7 +85,12 @@ import org.jetbrains.compose.resources.stringResource
 import org.jetbrains.compose.resources.pluralStringResource
 import com.rendyhd.vicu.i18n.UiText
 import com.rendyhd.vicu.i18n.text
+import com.rendyhd.vicu.ui.components.shared.labelOrderLabel
 import com.rendyhd.vicu.ui.components.shared.taskOrderLabel
+import com.rendyhd.vicu.ui.components.task.moveCustomActions
+import com.rendyhd.vicu.ui.navigation.LongPressReorderableRow
+import com.rendyhd.vicu.util.moveIdBy
+import sh.calvin.reorderable.ReorderableLazyListState
 
 // The sections of the Projects tab other than the project tree itself (ProjectsTab).
 
@@ -235,8 +247,23 @@ internal fun LazyListScope.displaySection(
         )
     }
 
+    if (state.behaviorPrefs.showProjectTaskCount) {
+        item(key = "include_subproject_task_count") {
+            SwitchRow(
+                label = stringResource(Res.string.settings_display_count_include_subprojects),
+                description = stringResource(Res.string.settings_display_count_include_subprojects_description),
+                checked = state.behaviorPrefs.includeSubprojectTaskCount,
+                onCheckedChange = viewModel::setIncludeSubprojectTaskCount,
+            )
+        }
+    }
+
     item(key = "show_done") {
         ShowDoneSetting()
+    }
+
+    item(key = "anytime_exclude_dated") {
+        AnytimeExcludeDatedSetting()
     }
 
     item(key = "display_divider") {
@@ -257,6 +284,23 @@ private fun ShowDoneSetting() {
         label = stringResource(Res.string.settings_show_done_title),
         description = stringResource(Res.string.settings_show_done_description),
         checked = showDone,
+        onCheckedChange = { on -> scope.launch { preferences.set(on) } },
+    )
+}
+
+/**
+ * "Hide dated tasks in Anytime" (contract 11.3), a synced setting: while it is on, Anytime leaves
+ * out tasks that have a due date.
+ */
+@Composable
+private fun AnytimeExcludeDatedSetting() {
+    val preferences = koinInject<AnytimePreferences>()
+    val scope = rememberCoroutineScope()
+    val excludeDated by preferences.excludeDated.collectAsStateWithLifecycle(false)
+    SwitchRow(
+        label = stringResource(Res.string.settings_anytime_exclude_dated_title),
+        description = stringResource(Res.string.settings_anytime_exclude_dated_description),
+        checked = excludeDated,
         onCheckedChange = { on -> scope.launch { preferences.set(on) } },
     )
 }
@@ -342,6 +386,9 @@ internal fun LazyListScope.reviewSection(
 
 internal fun LazyListScope.labelsSection(
     state: SettingsUiState,
+    labels: List<Label> = state.labels,
+    reorderState: ReorderableLazyListState? = null,
+    onLabelDragStopped: (labelId: Long) -> Unit = {},
     viewModel: SettingsViewModel,
     openDialog: (SettingsDialog) -> Unit,
 ) {
@@ -360,7 +407,26 @@ internal fun LazyListScope.labelsSection(
         )
     }
 
-    if (state.labels.isEmpty()) {
+    item(key = "labels_sort") {
+        SettingsValueRow(
+            label = stringResource(Res.string.settings_labels_sort),
+            value = labelOrderLabel(state.labelOrder),
+            onClick = { openDialog(SettingsDialog.LabelOrderPicker) },
+        )
+    }
+
+    if (state.labelOrder.canReorder && labels.isNotEmpty()) {
+        item(key = "labels_manual_hint") {
+            Text(
+                text = stringResource(Res.string.settings_labels_hint_manual),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 16.dp, end = 16.dp, bottom = 4.dp),
+            )
+        }
+    }
+
+    if (labels.isEmpty()) {
         item(key = "labels_empty") {
             Text(
                 text = stringResource(Res.string.settings_labels_empty),
@@ -369,8 +435,29 @@ internal fun LazyListScope.labelsSection(
                 modifier = Modifier.padding(horizontal = 16.dp, vertical = 8.dp),
             )
         }
+    } else if (state.labelOrder.canReorder && reorderState != null) {
+        val labelIds = labels.map { it.id }
+        items(labels, key = { settingsLabelKey(it.id) }, contentType = { "label" }) { label ->
+            LongPressReorderableRow(
+                reorderState = reorderState,
+                key = settingsLabelKey(label.id),
+                onDragStopped = { onLabelDragStopped(label.id) },
+            ) { clickGuard ->
+                LabelRow(
+                    label = label,
+                    onEdit = clickGuard.guarded { openDialog(SettingsDialog.LabelEditor(label.id)) },
+                    onDelete = { deleteLabel(label) },
+                    modifier = Modifier.moveCustomActions(
+                        onMoveUp = moveIdBy(labelIds, label.id, -1)
+                            ?.let { order -> { viewModel.reorderLabel(label.id, order) } },
+                        onMoveDown = moveIdBy(labelIds, label.id, 1)
+                            ?.let { order -> { viewModel.reorderLabel(label.id, order) } },
+                    ),
+                )
+            }
+        }
     } else {
-        items(state.labels, key = { "label_${it.id}" }, contentType = { "label" }) { label ->
+        items(labels, key = { "label_${it.id}" }, contentType = { "label" }) { label ->
             LabelRow(
                 label = label,
                 onEdit = { openDialog(SettingsDialog.LabelEditor(label.id)) },

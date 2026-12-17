@@ -37,6 +37,7 @@ import com.rendyhd.vicu.data.repository.SubtaskPositionsRead
 import com.rendyhd.vicu.data.repository.TaskTemplateStore
 import com.rendyhd.vicu.data.repository.ProCapture
 import com.rendyhd.vicu.data.repository.ProCaptureSource
+import com.rendyhd.vicu.data.repository.ProLedgerRepository
 import com.rendyhd.vicu.domain.model.Attachment
 import com.rendyhd.vicu.domain.model.UploadingFile
 import com.rendyhd.vicu.domain.model.WaitingUpload
@@ -83,6 +84,7 @@ import kotlinx.coroutines.Job
 import kotlinx.coroutines.delay
 import kotlinx.coroutines.withTimeoutOrNull
 import kotlinx.coroutines.flow.MutableStateFlow
+import kotlinx.serialization.json.JsonObject
 import kotlinx.coroutines.flow.SharingStarted
 import kotlinx.coroutines.flow.StateFlow
 import kotlinx.coroutines.flow.asStateFlow
@@ -97,6 +99,8 @@ import kotlinx.coroutines.launch
 import kotlinx.coroutines.sync.Mutex
 import kotlinx.coroutines.sync.withLock
 import com.rendyhd.vicu.resources.refused_undo_duplicate
+import com.rendyhd.vicu.resources.refused_delete_task
+import com.rendyhd.vicu.resources.selection_duplicated_one
 import com.rendyhd.vicu.resources.refused_undo_move
 import com.rendyhd.vicu.resources.network_order_not_saved
 import com.rendyhd.vicu.resources.attachment_download_failed
@@ -105,6 +109,8 @@ data class TaskDetailUiState(
     val requestedTaskId: Long = 0L,
     /** The temporary id the editor was opened with, after it moved to the server's id ([requestedTaskId]). */
     val followedFromTaskId: Long = 0L,
+    /** A task the open editor should go to (Duplicate and its Undo); the screen opens it, and [TaskDetailViewModel.loadTask] clears it. */
+    val switchToTaskId: Long? = null,
     val task: Task? = null,
     val originalTask: Task? = null,
     val isLoading: Boolean = true,
@@ -182,6 +188,8 @@ class TaskDetailViewModel(
     private val subtaskPositions: SubtaskPositions? = null,
     /** Moves new subtasks to the end and a copy after its original (section 19.1); none in tests. */
     private val subtaskPlacer: SubtaskPlacer? = null,
+    /** Where a captured promise and estimate are kept (contract 21.7); none in tests. */
+    private val proLedger: ProLedgerRepository? = null,
 ) : ViewModel() {
 
     companion object {
@@ -244,6 +252,9 @@ class TaskDetailViewModel(
     /** What the most recent save of a task is sending, while it is in flight. */
     private val inFlightPayload = mutableMapOf<Long, Task>()
 
+    /** Whether the host shows the editor. This view model keeps its task after the editor is closed. */
+    var editorOpen = false
+
     /** Set while the task is being deleted so no save runs against a task that is going away. */
     private var discardEdits = false
 
@@ -299,8 +310,15 @@ class TaskDetailViewModel(
         }
     }
 
-    private fun parseTitle(title: String, config: ParserConfig, pro: ProCapture): ParseResult =
-        TaskParser.parse(title, pro.config(config), people = pro.parserPeople, weekStart = dayClock.day.value.weekStart)
+    private fun parseTitle(title: String, config: ParserConfig, pro: ProCapture): ParseResult {
+        val base = pro.config(config)
+        val effective = if (base.pro && TokenType.REQUEST !in base.suppressTypes) {
+            base.copy(suppressTypes = base.suppressTypes + TokenType.REQUEST)
+        } else {
+            base
+        }
+        return TaskParser.parse(title, effective, people = pro.parserPeople, weekStart = dayClock.day.value.weekStart)
+    }
 
     fun loadTask(taskId: Long) {
         // Edits of the task being replaced are saved first. The request is captured now, before
@@ -328,6 +346,7 @@ class TaskDetailViewModel(
             it.copy(
                 requestedTaskId = taskId,
                 followedFromTaskId = 0L,
+                switchToTaskId = null,
                 task = null,
                 originalTask = null,
                 isLoading = true,
@@ -604,6 +623,7 @@ class TaskDetailViewModel(
                     startDate = day?.let { com.rendyhd.vicu.util.pro.StartDates.dateOnlyStart(it, zone).toString() }
                         ?: Constants.NULL_DATE_STRING,
                 ),
+                manuallyEditedTypes = state.manuallyEditedTypes + TokenType.START,
             )
         }
         scheduleAutosave()
@@ -611,8 +631,18 @@ class TaskDetailViewModel(
 
     /** Pro's flag (contract 21.4): `is_favorite`, written as its own change of the task. */
     fun setFlag(flagged: Boolean) {
-        _uiState.update { it.copy(task = it.task?.copy(isFavorite = flagged)) }
+        _uiState.update {
+            it.copy(
+                task = it.task?.copy(isFavorite = flagged),
+                manuallyEditedTypes = it.manuallyEditedTypes + TokenType.FLAG,
+            )
+        }
         scheduleAutosave()
+    }
+
+    /** Records that the user edited a Pro field with its sheet so title shortcuts won't overwrite it. */
+    fun markManuallyEdited(type: TokenType) {
+        _uiState.update { it.copy(manuallyEditedTypes = it.manuallyEditedTypes + type) }
     }
 
     /** Persists a picker choice on dismiss and prevents title NLP from overriding it. */
@@ -1040,6 +1070,10 @@ class TaskDetailViewModel(
     /**
      * Duplicate in the editor's menu (semantics 15): the edits are saved first, then the copy is
      * made from the saved task and opened here, since a copy is usually made to be changed.
+     * The screen opens the copy ([TaskDetailUiState.switchToTaskId]), as it does a subtask: the host
+     * shows the editor only for the task id it holds, so a task loaded behind its back made the
+     * editor disappear. When the editor was closed or went to another task meanwhile, it stays
+     * that way and the message offers Open.
      */
     fun duplicateTask() {
         val duplicator = taskDuplicator ?: return
@@ -1052,10 +1086,16 @@ class TaskDetailViewModel(
             when (val result = duplicator.duplicate(source)) {
                 is NetworkResult.Success -> {
                     val copy = result.data
-                    loadTask(copy.copy.id)
+                    val shown = isShown(id)
+                    if (shown) _uiState.update { it.copy(switchToTaskId = copy.copy.id) }
                     appMessages.post(
-                        UiText.Res(if (copy.complete) Res.string.editor_duplicated else Res.string.editor_duplicated_partial),
+                        when {
+                            !copy.complete -> UiText.Res(Res.string.editor_duplicated_partial)
+                            shown -> UiText.Res(Res.string.editor_duplicated)
+                            else -> UiText.Res(Res.string.selection_duplicated_one, copy.copy.title)
+                        },
                         UiText.Res(Res.string.common_undo),
+                        openTaskId = copy.copy.id.takeUnless { shown },
                     ) { undoDuplicate(copy, source.id) }
                 }
                 is NetworkResult.Error -> appMessages.post(UiText.Res(Res.string.editor_duplicate_failed, result.message))
@@ -1070,8 +1110,22 @@ class TaskDetailViewModel(
      */
     private fun undoDuplicate(copy: Duplicated, originalId: Long) {
         val duplicator = taskDuplicator ?: return
-        if (_uiState.value.task?.id == copy.copy.id) loadTask(originalId)
-        viewModelScope.launch { appMessages.postIfRefused(duplicator.remove(listOf(copy)), Res.string.refused_undo_duplicate) }
+        viewModelScope.launch {
+            if (isShown(copy.copy.id)) {
+                // Edits of the copy must not be saved back while it is being deleted.
+                discardEdits = true
+                autosaveJob?.cancel()
+                _uiState.update { it.copy(switchToTaskId = originalId) }
+            }
+            appMessages.postIfRefused(duplicator.remove(listOf(copy)), Res.string.refused_undo_duplicate)
+        }
+    }
+
+    /** Whether the open editor shows [taskId], also when that temporary id has become a server id since. */
+    private suspend fun isShown(taskId: Long): Boolean {
+        val realId = if (taskId < 0L) tempIds?.realIdFor(taskId) else null
+        val shownId = _uiState.value.requestedTaskId
+        return editorOpen && (shownId == taskId || shownId == realId)
     }
 
     /**
@@ -1520,9 +1574,17 @@ class TaskDetailViewModel(
         // or fail with "not found" once the screen closes).
         discardEdits = true
         autosaveJob?.cancel()
+        // This view model outlives the editor: an answer that comes once another task is open must
+        // not close that one.
+        val generation = loadGeneration
         viewModelScope.launch {
             _uiState.update { it.copy(showDeleteConfirmation = false) }
-            when (val result = taskRepository.delete(task.id, deleteSubtasks)) {
+            val result = taskRepository.delete(task.id, deleteSubtasks)
+            if (generation != loadGeneration) {
+                appMessages.postIfRefused(result, Res.string.refused_delete_task)
+                return@launch
+            }
+            when (result) {
                 is NetworkResult.Success -> _uiState.update { it.copy(isDeleted = true) }
                 is NetworkResult.Error -> {
                     discardEdits = false
@@ -1566,6 +1628,8 @@ class TaskDetailViewModel(
         val movedProject: Boolean,
         /** The notes the draft started from, as stored; see [notesBase]. */
         val notesBase: String?,
+        val proPromise: JsonObject? = null,
+        val proEstimate: Int? = null,
     )
 
     private class ShortcutOutcome(val result: TaskEditShortcutResult, val hasTokens: Boolean)
@@ -1583,6 +1647,7 @@ class TaskDetailViewModel(
                 zone = dayClock.day.value.zone,
                 manuallyEditedTypes = state.manuallyEditedTypes,
                 pro = state.proCapture,
+                knownLabels = state.allLabels,
             ),
             hasTokens = state.parseResult.tokens.isNotEmpty(),
         )
@@ -1621,6 +1686,8 @@ class TaskDetailViewModel(
 
         var task = shortcuts.result.task
         var labelNames = shortcuts.result.labelNames
+        var proPromise = shortcuts.result.proPromise
+        var proEstimate = shortcuts.result.proEstimate
         var keptTitleMessage: UiText? = null
         if (shortcuts.hasTokens && !final) {
             // The title is probably still being typed: a half-typed "#proj" or "@lab" must not
@@ -1628,11 +1695,15 @@ class TaskDetailViewModel(
             // for the final save.
             task = edited.copy(title = original.title)
             labelNames = emptyList()
+            proPromise = null
+            proEstimate = null
         } else if (task.title.isBlank()) {
             // Empty, or nothing but shortcuts: the server rejects an empty title. Keep the
             // previous one and drop whatever the shortcut words would have set.
             task = edited.copy(title = original.title)
             labelNames = emptyList()
+            proPromise = null
+            proEstimate = null
             if (final) {
                 keptTitleMessage = if (edited.title.isBlank()) {
                     UiText.Res(Res.string.editor_title_kept_blank)
@@ -1650,7 +1721,8 @@ class TaskDetailViewModel(
         val parsedLabelNames = labelNames.filterNot { labelName ->
             task.labels.any { it.title.equals(labelName, ignoreCase = true) }
         }
-        if (task == original && parsedLabelNames.isEmpty()) return null
+        val hasProLedger = proPromise != null || proEstimate != null
+        if (task == original && parsedLabelNames.isEmpty() && !hasProLedger) return null
 
         // Re-append preserved link HTML before saving. task.description already
         // contains the rich-text HTML body + [[image:N]] tokens; link metadata
@@ -1658,7 +1730,7 @@ class TaskDetailViewModel(
         val toSave = task.copy(description = storedDescription(task.description))
         // The same content is already on its way (a stop save right after an autosave, or
         // leaving the screen while one runs): do not send it twice.
-        if ((savesInFlight[toSave.id] ?: 0) > 0 && inFlightPayload[toSave.id] == toSave && parsedLabelNames.isEmpty()) {
+        if ((savesInFlight[toSave.id] ?: 0) > 0 && inFlightPayload[toSave.id] == toSave && parsedLabelNames.isEmpty() && !hasProLedger) {
             return null
         }
         Logger.d(TAG, "saveIfChanged(final=$final): task has changes, saving...")
@@ -1671,6 +1743,8 @@ class TaskDetailViewModel(
             allLabels = state.allLabels,
             movedProject = task.projectId != original.projectId,
             notesBase = notesBase,
+            proPromise = proPromise,
+            proEstimate = proEstimate,
         )
     }
 
@@ -1757,6 +1831,9 @@ class TaskDetailViewModel(
                             else -> {}
                         }
                     }
+                }
+                if (request.proPromise != null || request.proEstimate != null) {
+                    proLedger?.recordCapture(displayed.id, request.proPromise, request.proEstimate)
                 }
             }
             is NetworkResult.Error -> {

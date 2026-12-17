@@ -24,6 +24,8 @@ import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.MoreVert
 import androidx.compose.material.icons.outlined.Unarchive
+import androidx.compose.material.icons.outlined.VisibilityOff
+import com.rendyhd.vicu.resources.project_standalone_badge
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.Icon
@@ -88,10 +90,14 @@ import com.rendyhd.vicu.i18n.UiText
 import com.rendyhd.vicu.i18n.text
 import com.rendyhd.vicu.resources.settings_filter_assigned_me
 import com.rendyhd.vicu.resources.settings_filter_assigned_others
+import com.rendyhd.vicu.resources.settings_filter_categories
 import com.rendyhd.vicu.resources.settings_filter_changed_days
 import com.rendyhd.vicu.resources.settings_filter_changed_today
 import com.rendyhd.vicu.resources.settings_filter_excl_overdue
+import com.rendyhd.vicu.resources.settings_filter_excl_subprojects
+import com.rendyhd.vicu.resources.settings_filter_excl_subtasks
 import com.rendyhd.vicu.resources.settings_filter_incl_done
+import com.rendyhd.vicu.resources.settings_filter_incl_subprojects
 import com.rendyhd.vicu.resources.settings_filter_labels
 import com.rendyhd.vicu.resources.settings_filter_projects
 import com.rendyhd.vicu.resources.settings_filter_rule
@@ -364,6 +370,8 @@ internal fun SettingsProjectRow(
     modifier: Modifier = Modifier,
     /** A work project (contract 22.7): a small mark after its title. */
     isWork: Boolean = false,
+    /** A standalone list (contract 25.3): a muted eye-off mark after its title. */
+    isStandalone: Boolean = false,
 ) {
     Row(
         modifier = modifier
@@ -398,6 +406,15 @@ internal fun SettingsProjectRow(
             if (isWork) {
                 Spacer(modifier = Modifier.width(8.dp))
                 WorkModeMark(work = true)
+            }
+            if (isStandalone) {
+                Spacer(modifier = Modifier.width(6.dp))
+                Icon(
+                    Icons.Outlined.VisibilityOff,
+                    contentDescription = stringResource(Res.string.project_standalone_badge),
+                    tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                    modifier = Modifier.size(15.dp),
+                )
             }
         }
         RowOverflowMenu(contentDescription = moreOptionsDescription(project.title), items = menuItems)
@@ -500,11 +517,12 @@ internal fun LabelRow(
     label: Label,
     onEdit: () -> Unit,
     onDelete: () -> Unit,
+    modifier: Modifier = Modifier,
 ) {
     val dotColor = parseHexColor(label.hexColor)
 
     Row(
-        modifier = Modifier
+        modifier = modifier
             .fillMaxWidth()
             .heightIn(min = 56.dp)
             .clickable(onClickLabel = stringResource(Res.string.common_edit), onClick = onEdit)
@@ -554,7 +572,7 @@ internal fun CustomListRow(
             Icon(
                 vector,
                 contentDescription = null,
-                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                tint = parseHexColor(customList.color) ?: MaterialTheme.colorScheme.onSurfaceVariant,
                 modifier = Modifier.size(20.dp),
             )
             Spacer(modifier = Modifier.width(12.dp))
@@ -688,6 +706,17 @@ internal fun filterSummaryParts(list: CustomList): List<UiText> {
     }
     if (f.projectIds.isNotEmpty()) {
         parts.add(UiText.Res(Res.string.settings_filter_projects, f.projectIds.size))
+        if (f.includeSubprojects) {
+            parts.add(
+                UiText.Res(
+                    if (f.projectFilterMode == "exclude") Res.string.settings_filter_excl_subprojects
+                    else Res.string.settings_filter_incl_subprojects,
+                ),
+            )
+        }
+    }
+    if (f.categoryIds.isNotEmpty()) {
+        parts.add(UiText.Res(Res.string.settings_filter_categories, f.categoryIds.size))
     }
     if (f.labelIds.isNotEmpty()) {
         parts.add(UiText.Res(Res.string.settings_filter_labels, f.labelIds.size))
@@ -717,6 +746,9 @@ internal fun filterSummaryParts(list: CustomList): List<UiText> {
     // says something about done itself, "incl. done" would be wrong.
     if (f.includeDone && (rule == null || CustomListRule.terms(rule).none { it.field == "done" })) {
         parts.add(UiText.Res(Res.string.settings_filter_incl_done))
+    }
+    if (f.excludeSubtasks) {
+        parts.add(UiText.Res(Res.string.settings_filter_excl_subtasks))
     }
     return parts
 }

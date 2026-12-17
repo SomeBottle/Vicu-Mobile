@@ -2,8 +2,11 @@ package com.rendyhd.vicu.ui.screens.customlist
 
 import com.rendyhd.vicu.location.LocationRepository
 import com.rendyhd.vicu.data.repository.ProActions
+import com.rendyhd.vicu.data.repository.ProjectCategoryPreferences
 import com.rendyhd.vicu.data.repository.WorkModeSource
 import com.rendyhd.vicu.data.repository.stateOrOff
+import com.rendyhd.vicu.data.repository.StandaloneProjectsSource
+import com.rendyhd.vicu.data.repository.idsOrEmpty
 import com.rendyhd.vicu.data.repository.ProListState
 import com.rendyhd.vicu.data.repository.ProWorldSource
 import com.rendyhd.vicu.ui.screens.pro.toListView
@@ -33,6 +36,8 @@ import com.rendyhd.vicu.domain.repository.CustomListRepository
 import com.rendyhd.vicu.domain.repository.customListSource
 import com.rendyhd.vicu.util.CustomListContext
 import com.rendyhd.vicu.util.CustomListFilterBuilder
+import com.rendyhd.vicu.util.ProjectCategoryState
+import com.rendyhd.vicu.util.StandaloneProject
 import com.rendyhd.vicu.data.sync.SavedFilterImporter
 import com.rendyhd.vicu.util.DayClock
 import com.rendyhd.vicu.util.SystemTimeSource
@@ -97,6 +102,10 @@ class CustomListViewModel(
     private val workMode: WorkModeSource? = null,
     /** The location reminders, for the reminder condition (semantics 3.2); none in tests. */
     private val locations: LocationRepository? = null,
+    /** Standalone lists (contract 25.3); none in tests. */
+    private val standaloneProjects: StandaloneProjectsSource? = null,
+    /** Project categories, for `category_ids` (contract 3.2, 13); none in tests. */
+    private val categoryPreferences: ProjectCategoryPreferences? = null,
 ) : ViewModel() {
 
     private val listId: String = savedStateHandle["listId"]!!
@@ -118,7 +127,17 @@ class CustomListViewModel(
             ?.let { repo -> combine(repo.state, repo.signals) { state, signals -> CustomListContext.of(state, signals) } }
             ?: flowOf(CustomListContext.NONE),
         locations?.reminders?.map { reminders -> reminders.mapTo(HashSet()) { it.taskId } } ?: flowOf(emptySet()),
-    ) { context, located -> context.copy(locatedTaskIds = located) }
+        standaloneProjects.idsOrEmpty(),
+        categoryPreferences?.state ?: flowOf(ProjectCategoryState.EMPTY),
+        authManager.inboxProjectId,
+    ) { context, located, standalone, categories, inboxId ->
+        context.copy(
+            locatedTaskIds = located,
+            standaloneProjectIds = standalone,
+            projectCategories = categories,
+            inboxProjectId = inboxId?.takeIf { it > 0L },
+        )
+    }
 
     private val readHere = ReadKeeper()
 
@@ -144,8 +163,9 @@ class CustomListViewModel(
                         combine(
                             combine(source, projectRepository.getAll(), completions.state, dayClock.day, collabContext) { tasks, projects, _, day, context ->
                                 val activeIds = projects.mapTo(mutableSetOf()) { it.id }
+                                val scopeProjects = projects.map { StandaloneProject(it.id, it.parentProjectId.takeIf { p -> p > 0L }, it.isArchived) }
                                 val listContext = readHere.contextFor(context, customList.filter.comments)
-                                    .copy(weekStart = day.weekStart)
+                                    .copy(weekStart = day.weekStart, projects = scopeProjects)
                                 CustomListFilterBuilder.visibleTasks(
                                     tasks, customList.filter, day.date, day.zone, activeIds, listContext, now = time.now(),
                                 )

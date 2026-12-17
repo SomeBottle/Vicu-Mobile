@@ -33,7 +33,7 @@ class CustomListWireTest {
           "id": "list-1",
           "name": "Work",
           "icon": "work",
-          "color": "#ff8800",
+          "badge": "beta",
           "pinned": {"slot": 2, "tags": ["a", "b"]},
           "filter": {
             "project_ids": [10, 11],
@@ -135,7 +135,7 @@ class CustomListWireTest {
     fun `unknown fields are kept as raw json - including nulls and nested values`() {
         val value = decode(withDefaults)
 
-        assertEquals(setOf("color", "pinned"), value.unknown.keys)
+        assertEquals(setOf("badge", "pinned"), value.unknown.keys)
         assertEquals(setOf("assignee_filter", "snooze_until", "future"), value.filter.unknown.keys)
         assertEquals(parsed("""{"nested":{"deep":[1,2,3]}}"""), value.filter.unknown.getValue("future"))
         assertTrue(value.filter.unknown.getValue("snooze_until") is kotlinx.serialization.json.JsonNull)
@@ -154,7 +154,7 @@ class CustomListWireTest {
         val rewritten = encode(withDefaults, edited.toWire(preserving = existing))
 
         assertEquals("Work, edited", rewritten.getValue("name").jsonPrimitive.content)
-        assertEquals(JsonPrimitive("#ff8800"), rewritten.getValue("color"))
+        assertEquals(JsonPrimitive("beta"), rewritten.getValue("badge"))
         assertEquals(parsed("""{"slot":2,"tags":["a","b"]}"""), rewritten.getValue("pinned"))
         val filter = rewritten.getValue("filter").jsonObject
         assertEquals("today", filter.getValue("due_date_filter").jsonPrimitive.content)
@@ -284,5 +284,85 @@ class CustomListWireTest {
         assertNull(cleared.filter.assigned)
         assertNull(cleared.filter.sharedOnly)
         assertNull(cleared.filter.changedWithinDays)
+    }
+
+    // --- Colour (cross-app semantics 3) -----------------------------------------------------
+
+    @Test
+    fun `color is absent until set and never written while absent`() {
+        val value = decode(withDefaults, """{"id":"a","name":"A","filter":{"due_date_filter":"all"}}""")
+        assertNull(value.color)
+        assertEquals("", value.toDomain().color)
+        for (json in listOf(withDefaults, withoutDefaults)) {
+            assertFalse("color" in encode(json, value), "encodeDefaults=${json.configuration.encodeDefaults}")
+        }
+    }
+
+    @Test
+    fun `color normalizes and round trips through wire envelope merge and clearing`() {
+        val decoded = decode(withDefaults, """{"id":"a","name":"A","color":"  E74C3C ","filter":{"due_date_filter":"all"}}""")
+        assertEquals("#e74c3c", decoded.toDomain().color)
+
+        val document = CustomListEnvelope.fromLists(listOf(decoded), deviceId = "desktop", now = 10)
+        val marker = CustomListEnvelope.encode(document, withDefaults)
+        val parsedDocument = CustomListEnvelope.parse(marker, withDefaults).document!!
+        val synced = parsedDocument.lists.getValue("a").value!!
+        assertEquals("#e74c3c", synced.color)
+        assertEquals("#e74c3c", synced.toDomain().color)
+
+        val cleared = synced.toDomain().copy(color = "").toWire(preserving = synced)
+        assertNull(cleared.color)
+        for (json in listOf(withDefaults, withoutDefaults)) {
+            assertFalse("color" in encode(json, cleared), "cleared color is omitted")
+        }
+
+        val invalid = decode(withDefaults, """{"id":"b","name":"B","color":"not-a-hex","filter":{"due_date_filter":"all"}}""")
+        assertEquals("", invalid.toDomain().color)
+        val normalizedDoc = CustomListEnvelope.normalize(CustomListEnvelope.fromLists(listOf(invalid), "desktop", 20))
+        assertNull(normalizedDoc.lists.getValue("b").value!!.color)
+    }
+
+    @Test
+    fun `include_subprojects and category_ids and category_filter_mode and exclude_subtasks omit defaults and round trip`() {
+        val plain = CustomList("a", "A", "", CustomListFilter()).toWire()
+        for (json in listOf(withDefaults, withoutDefaults)) {
+            val encoded = encode(json, plain).getValue("filter").jsonObject
+            assertFalse("include_subprojects" in encoded)
+            assertFalse("category_ids" in encoded)
+            assertFalse("category_filter_mode" in encoded)
+            assertFalse("exclude_subtasks" in encoded)
+        }
+
+        val full = CustomList(
+            id = "a",
+            name = "Main Work",
+            filter = CustomListFilter(
+                projectIds = listOf(10L),
+                includeSubprojects = true,
+                categoryIds = listOf("work", "work", " ", ""),
+                categoryFilterMode = "exclude",
+                excludeSubtasks = true,
+            ),
+        )
+        val wire = full.toWire()
+        assertEquals(true, wire.filter.includeSubprojects)
+        assertEquals(listOf("work"), wire.filter.categoryIds)
+        assertEquals("exclude", wire.filter.categoryFilterMode)
+        assertEquals(true, wire.filter.excludeSubtasks)
+
+        val marker = CustomListEnvelope.encode(CustomListEnvelope.fromLists(listOf(wire), "android", 100), withDefaults)
+        val synced = CustomListEnvelope.parse(marker, withDefaults).document!!.lists.getValue("a").value!!
+        val roundTripped = synced.toDomain()
+        assertTrue(roundTripped.filter.includeSubprojects)
+        assertEquals(listOf("work"), roundTripped.filter.categoryIds)
+        assertEquals("exclude", roundTripped.filter.categoryFilterMode)
+        assertTrue(roundTripped.filter.excludeSubtasks)
+
+        // category_filter_mode is omitted when include or when categoryIds is empty
+        val includeMode = full.copy(filter = full.filter.copy(categoryFilterMode = "include")).toWire()
+        assertNull(includeMode.filter.categoryFilterMode)
+        val noCategories = full.copy(filter = full.filter.copy(categoryIds = emptyList(), categoryFilterMode = "exclude")).toWire()
+        assertNull(noCategories.filter.categoryIds)
+        assertNull(noCategories.filter.categoryFilterMode)
     }
 }

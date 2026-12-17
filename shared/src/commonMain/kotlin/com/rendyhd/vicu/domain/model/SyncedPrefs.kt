@@ -5,6 +5,7 @@ import kotlinx.serialization.ExperimentalSerializationApi
 import kotlinx.serialization.SerialName
 import kotlinx.serialization.Serializable
 import com.rendyhd.vicu.util.WorkScopeRules
+import com.rendyhd.vicu.util.StandaloneProjectsRules
 import com.rendyhd.vicu.util.pro.ProPrefs
 import com.rendyhd.vicu.util.pro.ProSettings
 import com.rendyhd.vicu.util.pro.ProjectPlans
@@ -52,6 +53,12 @@ object SyncedPrefKeys {
     const val INBOX_PROJECT_ID = "inbox_project_id"
     const val TASK_ORDER = "task_order"
 
+    /** Label sort order (section 26.1): `"title_desc"`, `"newest"`, `"oldest"`, `"manual"`, or absent for `"title"`. */
+    const val LABEL_ORDER = "label_order"
+
+    /** Manual label display order (section 26.1): array of distinct positive label ids, or null. */
+    const val LABEL_ORDER_MANUAL = "label_order.manual"
+
     /** The day weeks start on, `"sunday"` or `"saturday"`; absent or anything else is Monday (section 2.1). */
     const val WEEK_START = "week_start"
 
@@ -75,6 +82,9 @@ object SyncedPrefKeys {
 
     /** `true`: every project ends with its Completed row (section 12.6); no entry is off. */
     const val PROJECTS_SHOW_DONE = "projects.show_done"
+
+    /** `true`: Anytime leaves out tasks that have a due date (section 11.3); no entry is off. */
+    const val ANYTIME_EXCLUDE_DATED = "anytime.exclude_dated"
     private const val TASK_ORDER_PROJECT_PREFIX = "task_order.project."
 
     fun taskOrderOf(projectId: Long): String = "$TASK_ORDER_PROJECT_PREFIX$projectId"
@@ -90,6 +100,9 @@ object SyncedPrefKeys {
 
     /** `true` (work) or `false` (not work) for one project, or no entry (section 22.1). */
     fun workProjectOf(projectId: Long): String = WorkScopeRules.workProjectKey(projectId)
+
+    /** `true` (standalone list) or `false` (normal) for one project, or no entry (section 25.1). */
+    fun standaloneProjectOf(projectId: Long): String = StandaloneProjectsRules.standaloneProjectKey(projectId)
 
     private const val PROJECT_ICON_PREFIX = "project_icon."
 

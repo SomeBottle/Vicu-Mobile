@@ -13,7 +13,8 @@ interface TaskRepository {
     fun getTodayTasks(): Flow<List<Task>>
     fun getUpcomingTasks(): Flow<List<Task>>
     fun getAnytimeTasks(inboxProjectId: Long): Flow<List<Task>>
-    fun getLogbookTasks(): Flow<List<Task>>
+    /** Completed tasks, newest first, optionally bounded to the newest [limit] cached rows (null = all). */
+    fun getLogbookTasks(limit: Int? = null): Flow<List<Task>>
     fun getByProjectId(projectId: Long): Flow<List<Task>>
     fun getById(id: Long): Flow<Task?>
 
@@ -117,7 +118,11 @@ interface TaskRepository {
      * already cached is written; a project without a list view has nothing to read.
      */
     suspend fun refreshListPositions(projectId: Long): NetworkResult<Unit>
-    /** Deletes a task. Descendants are deleted by default so they cannot be silently promoted. */
+    /**
+     * Deletes a task. Descendants are deleted by default so they cannot be silently promoted. The
+     * delete is stored on the device and queued, and the sync sends it: this returns without waiting
+     * for the server, and a delete the server refuses shows as a failed change.
+     */
     suspend fun delete(taskId: Long, deleteSubtasks: Boolean = true): NetworkResult<Unit>
     suspend fun toggleDone(task: Task): NetworkResult<Task>
     /**
@@ -161,12 +166,34 @@ interface TaskRepository {
     fun getProjectDoneTasks(projectId: Long): Flow<List<Task>> = flowOf(emptyList())
 
     /**
+     * The cached completed tasks across [projectIds] (a project and its active descendant sections,
+     * contract 12.6 & 25.4), hidden tasks left out, each one a row.
+     */
+    fun getProjectsDoneTasks(projectIds: Set<Long>): Flow<List<Task>> =
+        if (projectIds.size == 1) getProjectDoneTasks(projectIds.first()) else flowOf(emptyList())
+
+    /**
      * Fetches one page (1-based) of [projectId]'s own completed tasks, newest completion first, into
      * the cache, narrowed by the Work and Personal mode as the Logbook is (contract 22.9). Nothing
      * cached is removed: the page is not every completed task. The answer carries the listing's total.
      */
     suspend fun loadProjectDonePage(projectId: Long, page: Int, pageSize: Int): NetworkResult<ProjectDonePage> =
         NetworkResult.Success(ProjectDonePage(page, total = 0, hasMore = false))
+
+    /**
+     * Fetches one page (1-based) of completed tasks across [projectIds] (section rollup, contract
+     * 12.6 & 25.4), newest completion first, into the cache.
+     */
+    suspend fun loadProjectsDonePage(projectIds: Set<Long>, page: Int, pageSize: Int): NetworkResult<ProjectDonePage> =
+        if (projectIds.size == 1) loadProjectDonePage(projectIds.first(), page, pageSize)
+        else NetworkResult.Success(ProjectDonePage(page, total = 0, hasMore = false))
+
+    /**
+     * Reopens every non-metadata completed task across [projectIds] (Uncheck all, contract 25.4)
+     * through the serialized write path. Returns the count of tasks reopened.
+     */
+    suspend fun reopenProjectDoneTasks(projectIds: Set<Long>, showAll: Boolean = false): NetworkResult<Int> =
+        NetworkResult.Success(0)
 }
 
 /** The days offered as quick due-date picks. */

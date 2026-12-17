@@ -40,12 +40,10 @@ import androidx.compose.foundation.layout.Row
 import androidx.compose.foundation.layout.Spacer
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
-import androidx.compose.foundation.layout.heightIn
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.shape.CircleShape
-import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Notes
 import androidx.compose.material.icons.outlined.AttachFile
@@ -89,13 +87,10 @@ import androidx.compose.ui.text.style.TextDecoration
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.Dp
 import androidx.compose.ui.unit.dp
-import androidx.compose.ui.unit.sp
 import com.rendyhd.vicu.domain.model.Task
 import com.rendyhd.vicu.data.local.SubtaskDisplayMode
 import com.rendyhd.vicu.domain.repository.QuickDue
-import com.rendyhd.vicu.ui.components.shared.LocalClockDay
 import com.rendyhd.vicu.ui.components.shared.LocalDateFormat
-import com.rendyhd.vicu.ui.theme.LocalVicuColors
 import com.rendyhd.vicu.ui.theme.VicuMotion
 import com.rendyhd.vicu.ui.theme.VicuChipShape
 import com.rendyhd.vicu.ui.components.section.ProjectMeta
@@ -111,19 +106,15 @@ import com.rendyhd.vicu.ui.components.pro.VerdictSheet
 import com.rendyhd.vicu.domain.model.toCollabUser
 import com.rendyhd.vicu.util.Collaboration
 import com.rendyhd.vicu.util.DateContext
-import com.rendyhd.vicu.util.DateDisplay
 import com.rendyhd.vicu.util.DateUtils
 import com.rendyhd.vicu.util.RelationKind
 import com.rendyhd.vicu.util.isRecurring
 import com.rendyhd.vicu.util.TaskLinkParser
-import com.rendyhd.vicu.util.TimeBlock
-import com.rendyhd.vicu.util.TimeBlocks
 import com.rendyhd.vicu.util.parseHexArgb
 import com.rendyhd.vicu.util.parseHexColor
 import com.rendyhd.vicu.util.subtaskProgress
 import kotlinx.coroutines.coroutineScope
 import kotlinx.coroutines.launch
-import kotlinx.datetime.toLocalDateTime
 import com.rendyhd.vicu.util.unfinishedDescendants
 import com.rendyhd.vicu.ui.components.collab.commentCountText
 import com.rendyhd.vicu.ui.components.collab.assignedText
@@ -205,7 +196,53 @@ fun TaskItem(
     }
 
     Column(modifier = modifier) {
-        Row(
+        val view = rowView ?: LocalRowView.current
+        val hiddenWorkLabel = LocalHiddenWorkLabelId.current
+        val metaProject = rowProject(task.projectId, view, projectMeta)
+        // A promise names its person on the meta line: the person's label chip would say it twice.
+        // In Work mode the work label chip is also hidden by default so every row does not repeat it.
+        val metaLabels = rowLabels(task.labels, view).let { labels ->
+            val person = proRow?.personId
+            if (person == null && hiddenWorkLabel == null) labels
+            else labels.filter { it.id != person && it.id != hiddenWorkLabel }
+        }
+        val proMeta = proRow != null && (
+            proRow.next || proRow.reason != null || proRow.promiseText != null || proRow.words != null || proRow.sent
+            )
+        val parentTitle = task.relatedTasks[RelationKind.PARENTTASK].orEmpty().firstOrNull()?.title
+        val isRepeating = isRecurring(task.repeatAfter, task.repeatMode)
+        // The comment count is on every task, the assignees only on shared projects (cross-app semantics 9).
+        val collab = LocalCollab.current
+        val signal = collab.signal(task)
+        val commentCount = signal.commentCount
+        val assignees = collab.assignees(task)
+        val rowSurface = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
+        val datePhrases = rememberRowDatePhrases(
+            due = task.dueDate,
+            start = task.startDate,
+            end = task.endDate,
+            completedOn = task.doneAt.takeIf {
+                view.showsCompletionDay && task.done && !DateUtils.isNullDate(it) && it.isNotBlank()
+            },
+            context = view.dateContext,
+        )
+        val hasMeta = metaProject != null || metaLabels.isNotEmpty() || parentTitle != null ||
+            subtaskCount > 0 || hasNotes || isRepeating || task.attachments.isNotEmpty() || commentCount > 0 || proMeta
+        // Line 1 is the title, level with the checkbox; line 2 is the meta line, when there is one.
+        // The checklist is the row's expand control when subtasks expand inline, and the comment
+        // count opens the comments: their 48 dp targets take the place of the bottom padding.
+        val expandable = subtaskCount > 0 && displayMode == SubtaskDisplayMode.EXPANDABLE
+        val metaTarget = expandable || (commentCount > 0 && !selectionActive)
+        val flagged = proRow?.flagged == true
+        // The row puts the date phrases beside the title, or at the start of the meta line when they
+        // would cost the title a line (design system 4).
+        val titleLines = rememberTitleLines(
+            title = task.title,
+            style = MaterialTheme.typography.bodyLarge,
+            reserved = if (flagged) FLAG_ROOM else 0.dp,
+        )
+        TaskRowLayout(
+            titleLines = titleLines,
             modifier = Modifier
                 .fillMaxWidth()
                 .combinedClickable(
@@ -225,91 +262,70 @@ fun TaskItem(
                 // The checkbox brings its own 48 dp of height and 13 dp of space either side of
                 // its circle, so the row's padding is only what is left of the old 16 dp.
                 .padding(start = 4.dp, end = 16.dp),
-            verticalAlignment = Alignment.Top,
-        ) {
-            if (selectionActive) {
-                val selectLabel = stringResource(Res.string.task_row_select_named, task.title)
-                Checkbox(
-                    checked = selected,
-                    onCheckedChange = { onClick() },
-                    modifier = Modifier.semantics { contentDescription = selectLabel },
-                )
-            } else if (proRow?.theirs == true) {
-                // A promise of theirs is not yours to tick: their mark opens the verdicts.
-                PersonMark(name = proRow.personName, hexColor = proRow.personHex, onClick = { verdictOpen = true })
-            } else {
-                AnimatedCheckbox(
-                    done = task.done,
-                    onToggle = { requestToggle(task) },
-                    contentDescription = task.title,
-                )
-            }
-            val view = rowView ?: LocalRowView.current
-            val hiddenWorkLabel = LocalHiddenWorkLabelId.current
-            val metaProject = rowProject(task.projectId, view, projectMeta)
-            // A promise names its person on the meta line: the person's label chip would say it twice.
-            // In Work mode the work label chip is also hidden by default so every row does not repeat it.
-            val metaLabels = rowLabels(task.labels, view).let { labels ->
-                val person = proRow?.personId
-                if (person == null && hiddenWorkLabel == null) labels
-                else labels.filter { it.id != person && it.id != hiddenWorkLabel }
-            }
-            val proMeta = proRow != null && (
-                proRow.next || proRow.reason != null || proRow.promiseText != null || proRow.words != null || proRow.sent
-                )
-            val parentTitle = task.relatedTasks[RelationKind.PARENTTASK].orEmpty().firstOrNull()?.title
-            val isRepeating = isRecurring(task.repeatAfter, task.repeatMode)
-            // The comment count is on every task, the assignees only on shared projects (cross-app semantics 9).
-            val collab = LocalCollab.current
-            val signal = collab.signal(task)
-            val commentCount = signal.commentCount
-            val assignees = collab.assignees(task)
-            val rowSurface = if (selected) MaterialTheme.colorScheme.secondaryContainer else MaterialTheme.colorScheme.surface
-            val hasMeta = metaProject != null || metaLabels.isNotEmpty() || parentTitle != null ||
-                subtaskCount > 0 || hasNotes || isRepeating || task.attachments.isNotEmpty() || commentCount > 0 || proMeta
-            // Line 1 is the title, level with the checkbox; line 2 is the meta line, when there is one.
-            // The checklist is the row's expand control when subtasks expand inline, and the comment
-            // count opens the comments: their 48 dp targets take the place of the bottom padding.
-            val expandable = subtaskCount > 0 && displayMode == SubtaskDisplayMode.EXPANDABLE
-            val metaTarget = expandable || (commentCount > 0 && !selectionActive)
-            Column(modifier = Modifier.weight(1f).padding(top = 12.dp, bottom = if (metaTarget) 0.dp else 12.dp)) {
-                val title: @Composable (Modifier) -> Unit = { titleModifier ->
-                    Text(
-                        text = task.title,
-                        modifier = titleModifier,
-                        style = MaterialTheme.typography.bodyLarge,
-                        color = when {
-                            task.done -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
-                            // A task that is not available yet reads quieter (design system 9).
-                            proRow?.reason != null && !proRow.theirs -> MaterialTheme.colorScheme.onSurfaceVariant
-                            else -> MaterialTheme.colorScheme.onSurface
-                        },
-                        textDecoration = if (task.done) TextDecoration.LineThrough else TextDecoration.None,
-                        maxLines = density.titleLines,
-                        overflow = TextOverflow.Ellipsis,
+            // The trailing cluster is level with the title's first line.
+            trailingMinHeight = MIN_TOUCH_TARGET,
+            bottomPadding = if (metaTarget) 0.dp else 12.dp,
+            checkbox = {
+                if (selectionActive) {
+                    val selectLabel = stringResource(Res.string.task_row_select_named, task.title)
+                    Checkbox(
+                        checked = selected,
+                        onCheckedChange = { onClick() },
+                        modifier = Modifier.semantics { contentDescription = selectLabel },
                     )
-                }
-                if (proRow?.flagged == true) {
-                    Row(verticalAlignment = Alignment.CenterVertically) {
-                        title(Modifier.weight(1f, fill = false))
-                        FlagMark(modifier = Modifier.padding(start = 6.dp))
-                    }
+                } else if (proRow?.theirs == true) {
+                    // A promise of theirs is not yours to tick: their mark opens the verdicts.
+                    PersonMark(name = proRow.personName, hexColor = proRow.personHex, onClick = { verdictOpen = true })
                 } else {
-                    title(Modifier)
-                }
-                if (notesLine.isNotEmpty()) {
-                    Text(
-                        text = notesLine,
-                        modifier = Modifier.padding(top = 2.dp),
-                        style = MaterialTheme.typography.bodySmall,
-                        color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        maxLines = density.notesLines,
-                        overflow = TextOverflow.Ellipsis,
+                    AnimatedCheckbox(
+                        done = task.done,
+                        onToggle = { requestToggle(task) },
+                        contentDescription = task.title,
                     )
                 }
+            },
+            title = {
+                Column(modifier = Modifier.padding(top = 12.dp)) {
+                    val title: @Composable (Modifier) -> Unit = { titleModifier ->
+                        Text(
+                            text = task.title,
+                            modifier = titleModifier,
+                            style = MaterialTheme.typography.bodyLarge,
+                            color = when {
+                                task.done -> MaterialTheme.colorScheme.onSurface.copy(alpha = 0.5f)
+                                // A task that is not available yet reads quieter (design system 9).
+                                proRow?.reason != null && !proRow.theirs -> MaterialTheme.colorScheme.onSurfaceVariant
+                                else -> MaterialTheme.colorScheme.onSurface
+                            },
+                            textDecoration = if (task.done) TextDecoration.LineThrough else TextDecoration.None,
+                            maxLines = density.titleLines,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                    if (flagged) {
+                        Row(verticalAlignment = Alignment.CenterVertically) {
+                            title(Modifier.weight(1f, fill = false))
+                            FlagMark(modifier = Modifier.padding(start = 6.dp))
+                        }
+                    } else {
+                        title(Modifier)
+                    }
+                    if (notesLine.isNotEmpty()) {
+                        Text(
+                            text = notesLine,
+                            modifier = Modifier.padding(top = 2.dp),
+                            style = MaterialTheme.typography.bodySmall,
+                            color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = density.notesLines,
+                            overflow = TextOverflow.Ellipsis,
+                        )
+                    }
+                }
+            },
+            meta = {
                 if (hasMeta) {
                     Row(
-                        modifier = Modifier.fillMaxWidth().padding(top = 2.dp),
+                        modifier = Modifier.fillMaxWidth(),
                         verticalAlignment = Alignment.CenterVertically,
                         horizontalArrangement = Arrangement.spacedBy(8.dp),
                     ) {
@@ -460,14 +476,9 @@ fun TaskItem(
                         }
                     }
                 }
-            }
-            // The trailing cluster, level with the title: the assignees, the due phrase, the reminder
-            // bell, the priority mark last.
-            Row(
-                modifier = Modifier.heightIn(min = MIN_TOUCH_TARGET),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(6.dp),
-            ) {
+            },
+            // The trailing cluster: the assignees, the due phrase, the reminder bell, the priority mark last.
+            lead = {
                 if (assignees.isNotEmpty()) {
                     val assignedLabel = assignedText(assignees, collab.state.me)
                     AvatarStack(
@@ -478,16 +489,9 @@ fun TaskItem(
                     )
                 }
                 TaskLinkIcons(description = task.description)
-                val clockDay = LocalClockDay.current
-                val block = remember(task.startDate, task.endDate, clockDay.zone) { TimeBlocks.blockOf(task, clockDay.zone) }
-                // A date-only due date on the block's own day would repeat its day phrase (contract 16.4).
-                val dueRepeatsBlock = block != null && TimeBlocks.dueRepeatsBlockDay(task.dueDate, block, clockDay.date, clockDay.zone)
-                if (view.showsCompletionDay && task.done && !DateUtils.isNullDate(task.doneAt) && task.doneAt.isNotBlank()) {
-                    TaskCompletedDayBadge(doneAt = task.doneAt)
-                } else if (!DateUtils.isNullDate(task.dueDate) && task.dueDate.isNotBlank() && !dueRepeatsBlock) {
-                    TaskDueBadge(dueDate = task.dueDate, context = view.dateContext)
-                }
-                if (block != null) TaskBlockBadge(block)
+            },
+            dates = { RowDatePhrases(datePhrases) },
+            tail = {
                 if (task.reminders.isNotEmpty()) {
                     Icon(
                         imageVector = Icons.Outlined.Notifications,
@@ -497,8 +501,8 @@ fun TaskItem(
                     )
                 }
                 PriorityMark(priority = task.priority)
-            }
-        }
+            },
+        )
         AnimatedVisibility(
             visible = displayMode == SubtaskDisplayMode.EXPANDABLE && subtasksExpanded,
         ) {
@@ -565,22 +569,34 @@ private fun InlineSubtaskTree(
             val nested = child.relatedTasks[RelationKind.SUBTASK].orEmpty()
             val (completed, total) = remember(child.relatedTasks) { child.subtaskProgress() }
             var expanded by rememberSaveable(child.id) { mutableStateOf(false) }
-            Row(
+            val datePhrases = rememberRowDatePhrases(
+                due = child.dueDate,
+                start = child.startDate,
+                end = child.endDate,
+                completedOn = null,
+                context = DateContext.ROW,
+            )
+            val titleLines = rememberTitleLines(title = child.title, style = MaterialTheme.typography.bodyMedium)
+            TaskRowLayout(
+                titleLines = titleLines,
                 modifier = Modifier
                     .fillMaxWidth()
                     .clickable(onClickLabel = stringResource(Res.string.common_open), onClick = { onClick(child) })
                     // The 48 dp checkbox brings 14 dp of space either side of its 20 dp circle.
                     .padding(start = (14 + depth.coerceAtMost(4) * 20).dp, end = 16.dp),
-                verticalAlignment = Alignment.CenterVertically,
-                horizontalArrangement = Arrangement.spacedBy(10.dp),
-            ) {
-                AnimatedCheckbox(
-                    done = child.done,
-                    onToggle = { onToggleDone(child) },
-                    contentDescription = child.title,
-                    circleSize = 20.dp,
-                )
-                Column(modifier = Modifier.weight(1f)) {
+                centered = true,
+                spacing = 10.dp,
+                trailingGap = 10.dp,
+                metaTop = 0.dp,
+                checkbox = {
+                    AnimatedCheckbox(
+                        done = child.done,
+                        onToggle = { onToggleDone(child) },
+                        contentDescription = child.title,
+                        circleSize = 20.dp,
+                    )
+                },
+                title = {
                     Text(
                         text = child.title,
                         style = MaterialTheme.typography.bodyMedium,
@@ -593,46 +609,47 @@ private fun InlineSubtaskTree(
                         maxLines = 2,
                         overflow = TextOverflow.Ellipsis,
                     )
+                },
+                meta = {
                     if (child.projectId != 0L && child.projectId != rootProjectId) {
                         Text(
                             text = stringResource(Res.string.task_row_different_project),
                             style = MaterialTheme.typography.labelSmall,
                             color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
                         )
                     }
-                }
-                val clockDay = LocalClockDay.current
-                val block = remember(child.startDate, child.endDate, clockDay.zone) { TimeBlocks.blockOf(child, clockDay.zone) }
-                val dueRepeatsBlock = block != null && TimeBlocks.dueRepeatsBlockDay(child.dueDate, block, clockDay.date, clockDay.zone)
-                if (!DateUtils.isNullDate(child.dueDate) && child.dueDate.isNotBlank() && !dueRepeatsBlock) {
-                    TaskDueBadge(dueDate = child.dueDate, context = DateContext.ROW)
-                }
-                if (block != null) TaskBlockBadge(block)
-                PriorityMark(priority = child.priority)
-                if (total > 0) {
-                    Row(
-                        modifier = Modifier
-                            .minimumInteractiveComponentSize()
-                            .clickable(
-                                onClickLabel = stringResource(if (expanded) Res.string.task_row_collapse_subtasks else Res.string.task_row_expand_subtasks),
-                                role = Role.Button,
-                            ) { expanded = !expanded },
-                        verticalAlignment = Alignment.CenterVertically,
-                        horizontalArrangement = Arrangement.spacedBy(2.dp),
-                    ) {
-                        Icon(
-                            imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
-                            contentDescription = null,
-                            modifier = Modifier.size(18.dp).rotate(if (expanded) 90f else 0f),
-                        )
-                        Text(
-                            text = "$completed/$total", // i18n-ignore: numbers
-                            style = MaterialTheme.typography.labelSmall,
-                            color = MaterialTheme.colorScheme.onSurfaceVariant,
-                        )
+                },
+                lead = {},
+                dates = { RowDatePhrases(datePhrases) },
+                tail = {
+                    PriorityMark(priority = child.priority)
+                    if (total > 0) {
+                        Row(
+                            modifier = Modifier
+                                .minimumInteractiveComponentSize()
+                                .clickable(
+                                    onClickLabel = stringResource(if (expanded) Res.string.task_row_collapse_subtasks else Res.string.task_row_expand_subtasks),
+                                    role = Role.Button,
+                                ) { expanded = !expanded },
+                            verticalAlignment = Alignment.CenterVertically,
+                            horizontalArrangement = Arrangement.spacedBy(2.dp),
+                        ) {
+                            Icon(
+                                imageVector = Icons.AutoMirrored.Outlined.KeyboardArrowRight,
+                                contentDescription = null,
+                                modifier = Modifier.size(18.dp).rotate(if (expanded) 90f else 0f),
+                            )
+                            Text(
+                                text = "$completed/$total", // i18n-ignore: numbers
+                                style = MaterialTheme.typography.labelSmall,
+                                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                            )
+                        }
                     }
-                }
-            }
+                },
+            )
             AnimatedVisibility(visible = expanded) {
                 InlineSubtaskTree(
                     subtasks = nested,
@@ -645,6 +662,9 @@ private fun InlineSubtaskTree(
         }
     }
 }
+
+/** What the flag of a flagged task takes on the title's line: 6 dp of space and its 14 dp mark. */
+private val FLAG_ROOM = 20.dp
 
 /** The circle starts a completion this much smaller and springs to full size. */
 private const val CHECK_POP_FROM = 0.8f
@@ -797,92 +817,6 @@ fun AnimatedCheckbox(
         }
     }
 }
-
-@Composable
-fun TaskDueBadge(
-    dueDate: String,
-    modifier: Modifier = Modifier,
-    /** How the date is phrased: the view around the row decides (no "Today" in Today, no day under a day header). */
-    context: DateContext = LocalRowView.current.dateContext,
-) {
-    // Reading LocalClockDay makes the badge recompose when the day or the time zone changes.
-    val day = LocalClockDay.current
-    val dateFormat = LocalDateFormat.current
-    val badge = remember(dueDate, day, dateFormat, context) {
-        DueBadge(
-            isOverdue = DateUtils.isOverdue(dueDate, day.date, day.zone),
-            isToday = DateUtils.isToday(dueDate, day.date, day.zone),
-            label = DateDisplay.formatDue(context, dueDate, day.date, day.zone, dateFormat),
-        )
-    }
-    val (isOverdue, isToday, label) = badge
-    // A date-only task under its own day header says nothing here.
-    if (label.isEmpty()) return
-
-    // Overdue is the error role on an 8% tint of itself; due today is the dueToday text colour
-    // with no chip; later dates are quiet (docs/design-system-v1.md, status colours).
-    val error = MaterialTheme.colorScheme.error
-    val bgColor = if (isOverdue) error.copy(alpha = 0.08f) else Color.Transparent
-    val textColor = when {
-        isOverdue -> error
-        isToday -> LocalVicuColors.current.dueToday.color
-        else -> MaterialTheme.colorScheme.onSurfaceVariant
-    }
-
-    Text(
-        text = label,
-        modifier = modifier
-            .background(bgColor, RoundedCornerShape(4.dp))
-            .padding(horizontal = 4.dp, vertical = 1.dp),
-        color = textColor,
-        fontSize = 11.sp,
-        maxLines = 1,
-    )
-}
-
-/** The day a task was completed, as the Logbook groups it (`logbook.group`): "Today", "Mon 5 Oct", "September 2026". */
-@Composable
-fun TaskCompletedDayBadge(doneAt: String, modifier: Modifier = Modifier) {
-    // Reading LocalClockDay makes the badge recompose when the day or the time zone changes.
-    val day = LocalClockDay.current
-    val dateFormat = LocalDateFormat.current
-    val label = remember(doneAt, day, dateFormat) {
-        DateDisplay.formatDue(DateContext.LOGBOOK_GROUP, doneAt, day.date, day.zone, dateFormat)
-    }
-    if (label.isEmpty()) return
-    Text(
-        text = label,
-        modifier = modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-        color = MaterialTheme.colorScheme.onSurfaceVariant,
-        fontSize = 11.sp,
-        maxLines = 1,
-    )
-}
-
-/** A task's time block on a row (`row.block`, contract section 8.3): "15:00–15:30", "Fri, 15:00–15:30". */
-@Composable
-fun TaskBlockBadge(block: TimeBlock, modifier: Modifier = Modifier) {
-    val day = LocalClockDay.current
-    val dateFormat = LocalDateFormat.current
-    val label = remember(block, day, dateFormat) {
-        DateDisplay.formatBlockRow(
-            block.start.toLocalDateTime(day.zone),
-            block.end.toLocalDateTime(day.zone),
-            day.date,
-            dateFormat,
-        )
-    }
-    Text(
-        text = label,
-        modifier = modifier.padding(horizontal = 4.dp, vertical = 1.dp),
-        color = MaterialTheme.colorScheme.primary,
-        fontSize = 11.sp,
-        maxLines = 1,
-    )
-}
-
-/** What a due badge shows, worked out once per (date, day, locale and clock style). */
-private data class DueBadge(val isOverdue: Boolean, val isToday: Boolean, val label: String)
 
 @Composable
 fun LabelChip(

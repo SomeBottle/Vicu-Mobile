@@ -1,5 +1,7 @@
 package com.rendyhd.vicu.data.local
 
+import com.rendyhd.vicu.voice.AssistantButtonPrefs
+import com.rendyhd.vicu.voice.AssistantPress
 import androidx.datastore.core.DataStore
 import androidx.datastore.preferences.core.Preferences
 import androidx.datastore.preferences.core.booleanPreferencesKey
@@ -76,6 +78,8 @@ data class BehaviorPrefs(
     val showProjectProgress: Boolean = true,
     /** How many open tasks each project has, next to it in the drawer. */
     val showProjectTaskCount: Boolean = false,
+    /** Whether a project's drawer task count includes open tasks in its subprojects. */
+    val includeSubprojectTaskCount: Boolean = false,
     /** The views the user took out of the drawer. */
     val hiddenDrawerViews: Set<DrawerView> = emptySet(),
     /** The views of the bottom bar the user also wants in the drawer; without this a bar view is not listed there. */
@@ -118,6 +122,8 @@ data class BehaviorPrefs(
     val workModeShowWorkLabel: Boolean = false,
     /** With the feature on, Pro shows only in All and Work mode (contract 22.8). */
     val proOnlyInWork: Boolean = false,
+    /** Vicu as the digital assistant app (Android; Settings, Input, Assistant button). */
+    val assistantButton: AssistantButtonPrefs = AssistantButtonPrefs(),
 ) {
     /** The device settings the work rules read. This app has no standalone mode. */
     val workSwitches: WorkModeSwitches
@@ -195,6 +201,7 @@ class BehaviorPrefsStore(
         private val KEY_SUBPROJECT_DISPLAY_MODE = stringPreferencesKey("subproject_display_mode")
         private val KEY_SHOW_PROJECT_PROGRESS = booleanPreferencesKey("show_project_progress")
         private val KEY_SHOW_PROJECT_TASK_COUNT = booleanPreferencesKey("show_project_task_count")
+        private val KEY_INCLUDE_SUBPROJECT_TASK_COUNT = booleanPreferencesKey("include_subproject_task_count")
         private val KEY_HIDDEN_DRAWER_VIEWS = stringSetPreferencesKey("hidden_drawer_views")
         private val KEY_DRAWER_BAR_VIEWS = stringSetPreferencesKey("drawer_bar_views")
         private val KEY_DRAWER_ORDER = stringPreferencesKey("drawer_order")
@@ -216,6 +223,11 @@ class BehaviorPrefsStore(
         private val KEY_WORK_MODE_SHOW_ALL = booleanPreferencesKey("work_mode_show_all")
         private val KEY_WORK_MODE_SHOW_WORK_LABEL = booleanPreferencesKey("work_mode_show_work_label")
         private val KEY_PRO_ONLY_IN_WORK = booleanPreferencesKey("pro_only_in_work")
+        private val KEY_ASSISTANT_PRESS = stringPreferencesKey("assistant_press")
+        private val KEY_ASSISTANT_OVER_LOCK = booleanPreferencesKey("assistant_over_lock")
+        private val KEY_ASSISTANT_TONES = booleanPreferencesKey("assistant_tones")
+        private val KEY_ASSISTANT_VIBRATE = booleanPreferencesKey("assistant_vibrate")
+        private val KEY_ASSISTANT_READ_BACK = booleanPreferencesKey("assistant_read_back")
 
         /** A stored JSON value, or null when there is none or it does not read. */
         private fun parseJson(raw: String?): JsonElement? =
@@ -266,6 +278,7 @@ class BehaviorPrefsStore(
                     ?: SubprojectDisplayMode.SECTIONS,
                 showProjectProgress = prefs[KEY_SHOW_PROJECT_PROGRESS] ?: true,
                 showProjectTaskCount = prefs[KEY_SHOW_PROJECT_TASK_COUNT] ?: false,
+                includeSubprojectTaskCount = prefs[KEY_INCLUDE_SUBPROJECT_TASK_COUNT] ?: false,
                 // A name this version does not know (written by a newer one) is left out.
                 hiddenDrawerViews = prefs[KEY_HIDDEN_DRAWER_VIEWS].orEmpty()
                     .mapNotNullTo(HashSet()) { name -> DrawerView.entries.firstOrNull { it.name == name } },
@@ -290,6 +303,13 @@ class BehaviorPrefsStore(
                 workModeShowAll = prefs[KEY_WORK_MODE_SHOW_ALL] ?: false,
                 workModeShowWorkLabel = prefs[KEY_WORK_MODE_SHOW_WORK_LABEL] ?: false,
                 proOnlyInWork = prefs[KEY_PRO_ONLY_IN_WORK] ?: false,
+                assistantButton = AssistantButtonPrefs(
+                    press = AssistantPress.of(prefs[KEY_ASSISTANT_PRESS]),
+                    overLockScreen = prefs[KEY_ASSISTANT_OVER_LOCK] ?: true,
+                    tones = prefs[KEY_ASSISTANT_TONES] ?: true,
+                    vibrate = prefs[KEY_ASSISTANT_VIBRATE] ?: true,
+                    readBack = prefs[KEY_ASSISTANT_READ_BACK] ?: false,
+                ),
             )
         }
 
@@ -369,6 +389,10 @@ class BehaviorPrefsStore(
         dataStore.edit { it[KEY_SHOW_PROJECT_TASK_COUNT] = enabled }
     }
 
+    suspend fun setIncludeSubprojectTaskCount(enabled: Boolean) {
+        dataStore.edit { it[KEY_INCLUDE_SUBPROJECT_TASK_COUNT] = enabled }
+    }
+
     suspend fun setPlannerEnabled(enabled: Boolean) {
         dataStore.edit { it[KEY_PLANNER_ENABLED] = enabled }
     }
@@ -404,6 +428,26 @@ class BehaviorPrefsStore(
 
     suspend fun setWorkModeShowWorkLabel(shown: Boolean) {
         dataStore.edit { it[KEY_WORK_MODE_SHOW_WORK_LABEL] = shown }
+    }
+
+    suspend fun setAssistantPress(press: AssistantPress) {
+        dataStore.edit { it[KEY_ASSISTANT_PRESS] = press.key }
+    }
+
+    suspend fun setAssistantOverLockScreen(enabled: Boolean) {
+        dataStore.edit { it[KEY_ASSISTANT_OVER_LOCK] = enabled }
+    }
+
+    suspend fun setAssistantTones(enabled: Boolean) {
+        dataStore.edit { it[KEY_ASSISTANT_TONES] = enabled }
+    }
+
+    suspend fun setAssistantVibrate(enabled: Boolean) {
+        dataStore.edit { it[KEY_ASSISTANT_VIBRATE] = enabled }
+    }
+
+    suspend fun setAssistantReadBack(enabled: Boolean) {
+        dataStore.edit { it[KEY_ASSISTANT_READ_BACK] = enabled }
     }
 
     suspend fun setProOnlyInWork(enabled: Boolean) {

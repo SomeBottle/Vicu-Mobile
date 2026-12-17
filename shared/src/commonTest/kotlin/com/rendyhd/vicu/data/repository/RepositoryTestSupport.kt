@@ -92,8 +92,35 @@ class FakeTaskDao(initial: List<TaskEntity> = emptyList()) : TaskDao {
         return flowOf(emptyList())
     }
     override fun getAnytimeTasks(inboxProjectId: Long): Flow<List<TaskEntity>> = flowOf(emptyList())
-    override fun getLogbookTasks(cutoff: String): Flow<List<TaskEntity>> = flowOf(emptyList())
-    override fun getByProjectId(projectId: Long): Flow<List<TaskEntity>> = flowOf(emptyList())
+    /** The limits [getLogbookTasks] was started with, in order. */
+    val logbookLimits = mutableListOf<Int>()
+
+    /** Number of [upsertAndDelete] calls (and how many upserts/deletes each batch carried). */
+    val upsertAndDeleteBatches = mutableListOf<Pair<Int, Int>>()
+
+    override fun getLogbookTasks(cutoff: String, limit: Int): Flow<List<TaskEntity>> {
+        logbookLimits += limit
+        return flow {
+            emit(
+                lock.withLock {
+                    val matching = rows.values
+                        .filter {
+                            it.done && !it.isMetadata &&
+                                (cutoff.isEmpty() || it.doneAt.isEmpty() || it.doneAt == "0001-01-01T00:00:00Z" || it.doneAt >= cutoff)
+                        }
+                        .sortedByDescending { it.doneAt }
+                    if (limit >= 0) matching.take(limit) else matching
+                },
+            )
+        }
+    }
+    override fun getByProjectId(projectId: Long): Flow<List<TaskEntity>> = flow {
+        emit(
+            lock.withLock {
+                rows.values.filter { !it.isMetadata && it.projectId == projectId }.sortedBy { it.position }
+            },
+        )
+    }
     override fun getById(id: Long): Flow<TaskEntity?> = flowOf(null)
     /** The LIKE patterns the search was started with, in order. */
     val searchPatterns = mutableListOf<String>()
@@ -113,6 +140,8 @@ class FakeTaskDao(initial: List<TaskEntity> = emptyList()) : TaskDao {
     }
     override fun getAllOpenTasks(): Flow<List<TaskEntity>> =
         flow { emit(lock.withLock { rows.values.filter { !it.done } }) }
+    override suspend fun getAllOpenTasksSync(): List<TaskEntity> =
+        lock.withLock { rows.values.filter { !it.done && !it.isMetadata } }
     override fun getAllTasksFlow(): Flow<List<TaskEntity>> = flow { emit(lock.withLock { rows.values.toList() }) }
     /** The SQL is `description LIKE '%<!-- vicu-routine:%'`: main carriers and archive parts alike. */
     private fun List<TaskEntity>.routineMetadata() = filter { it.description.contains("<!-- vicu-routine:") }
@@ -231,6 +260,11 @@ class FakeTaskDao(initial: List<TaskEntity> = emptyList()) : TaskDao {
             deletedIdListSizes += ids.size
             ids.forEach { rows.remove(it) }
         }
+    }
+
+    override suspend fun upsertAndDelete(upserts: List<TaskEntity>, deleteIds: List<Long>) {
+        upsertAndDeleteBatches += upserts.size to deleteIds.size
+        super.upsertAndDelete(upserts, deleteIds)
     }
 
     /** Ids passed to [updatePosition], in order, so a test can tell which rows a position refresh wrote. */
@@ -380,6 +414,10 @@ class FakePendingActionDao : PendingActionDao {
 
     private val active = setOf("pending", "failed", "processing")
 
+    override suspend fun getTaskIdsWithPendingDelete(): List<Long> = lock.withLock {
+        rows.values.filter { it.entityType == "task" && it.actionType == "delete" && it.status in active }.map { it.entityId }
+    }
+
     override suspend fun getLabelIdsWithPendingActions(): List<Long> = lock.withLock {
         rows.values.filter { it.entityType == "label" && it.status in active }.map { it.entityId }
     }
@@ -519,12 +557,17 @@ class RecordingRepositoryHooks : PlatformRepositoryHooks {
         return previewPlays
     }
 
+    var scheduleAlarmFailure: (() -> Exception)? = null
+    var cancelAlarmFailure: (() -> Exception)? = null
+
     override suspend fun scheduleAlarm(task: Task) {
         scheduled += task.id
+        scheduleAlarmFailure?.invoke()?.let { throw it }
     }
 
     override suspend fun cancelAlarm(taskId: Long) {
         cancelled += taskId
+        cancelAlarmFailure?.invoke()?.let { throw it }
     }
 
     override suspend fun rescheduleAlarms() {

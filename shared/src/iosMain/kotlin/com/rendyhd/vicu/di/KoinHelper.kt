@@ -28,7 +28,9 @@ import com.rendyhd.vicu.auth.TokenStorage
 import com.rendyhd.vicu.data.local.PlatformContext
 import com.rendyhd.vicu.data.remote.BaseUrlHolder
 import com.rendyhd.vicu.data.remote.VikunjaCoilInterceptor
+import com.rendyhd.vicu.data.remote.omitAcceptCharset
 import com.rendyhd.vicu.data.repository.IosRepositoryHooks
+import com.rendyhd.vicu.data.repository.ListPositioner
 import com.rendyhd.vicu.domain.repository.PlatformRepositoryHooks
 import com.rendyhd.vicu.ios.BackgroundActivityLog
 import com.rendyhd.vicu.ios.IosAppLifecycle
@@ -145,6 +147,7 @@ val iosModule = module {
             appMessages = get(),
             syncRequester = { get() },
             workMode = get(),
+            awaitPositioned = get<ListPositioner>()::awaitIdle,
         )
     }
     single {
@@ -178,6 +181,7 @@ val iosModule = module {
             time = get(),
             appScope = get(),
             locations = get(),
+            positioner = get(),
         )
     }
     single { IosNotificationPermissionPlatform() }
@@ -216,6 +220,7 @@ val iosModule = module {
             appScope = get(),
             locations = get(),
             locationPermission = get(),
+            positioner = get(),
         )
     }
     single {
@@ -232,7 +237,7 @@ val iosModule = module {
                         token = { authManager.getBestTokenSync() ?: authManager.ensureInitializedAndGetToken() },
                     ),
                 )
-                add(KtorNetworkFetcherFactory(httpClient = { HttpClient(darwinEngine()) }))
+                add(KtorNetworkFetcherFactory(httpClient = { HttpClient(darwinEngine()).omitAcceptCharset() }))
             }
             .diskCache {
                 DiskCache.Builder()

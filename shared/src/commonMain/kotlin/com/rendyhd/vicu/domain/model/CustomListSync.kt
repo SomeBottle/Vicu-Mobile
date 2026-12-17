@@ -1,5 +1,6 @@
 package com.rendyhd.vicu.domain.model
 
+import com.rendyhd.vicu.util.normalizeListColor
 import com.rendyhd.vicu.util.pro.ProListFilter
 import kotlinx.serialization.EncodeDefault
 import kotlinx.serialization.ExperimentalSerializationApi
@@ -52,6 +53,11 @@ data class CustomListWireFilter(
     @SerialName("rule") @EncodeDefault(EncodeDefault.Mode.NEVER) val rule: String? = null,
     @SerialName("rule_include_nulls") @EncodeDefault(EncodeDefault.Mode.NEVER) val ruleIncludeNulls: Boolean? = null,
     @SerialName("then_by") @EncodeDefault(EncodeDefault.Mode.NEVER) val thenBy: List<CustomListWireSortKey>? = null,
+    // Subprojects, project categories and subtasks (section 3.2), written only when set.
+    @SerialName("include_subprojects") @EncodeDefault(EncodeDefault.Mode.NEVER) val includeSubprojects: Boolean? = null,
+    @SerialName("category_ids") @EncodeDefault(EncodeDefault.Mode.NEVER) val categoryIds: List<String>? = null,
+    @SerialName("category_filter_mode") @EncodeDefault(EncodeDefault.Mode.NEVER) val categoryFilterMode: String? = null,
+    @SerialName("exclude_subtasks") @EncodeDefault(EncodeDefault.Mode.NEVER) val excludeSubtasks: Boolean? = null,
     @SerialName(UNKNOWN_FIELDS_KEY) val unknown: JsonObject = NO_UNKNOWN_FIELDS,
 )
 
@@ -82,6 +88,9 @@ data class CustomListWire(
     /** What the last import took from Vikunja (section 3.7); written only when set. */
     @OptIn(ExperimentalSerializationApi::class)
     @SerialName("import_base") @EncodeDefault(EncodeDefault.Mode.NEVER) val importBase: CustomListWireImportBase? = null,
+    /** Optional 6-digit hex colour (`#rrggbb`, lowercase; section 3); written only when set. */
+    @OptIn(ExperimentalSerializationApi::class)
+    @SerialName("color") @EncodeDefault(EncodeDefault.Mode.NEVER) val color: String? = null,
     @SerialName(UNKNOWN_FIELDS_KEY) val unknown: JsonObject = NO_UNKNOWN_FIELDS,
 )
 
@@ -231,42 +240,50 @@ private fun withProKeys(preserved: JsonObject, pro: ProListFilter): JsonObject {
     return JsonObject(preserved.filterKeys { it !in ProListFilter.KEYS } + pro.toJson())
 }
 
-fun CustomList.toWire(preserving: CustomListWire? = null): CustomListWire = CustomListWire(
-    id = id,
-    name = name.trim(),
-    icon = icon,
-    filter = CustomListWireFilter(
-        projectIds = filter.projectIds.distinct(),
-        projectFilterMode = if (filter.projectFilterMode == "exclude") "exclude" else "include",
-        addToProjectId = filter.addToProjectId,
-        sortBy = filter.sortBy,
-        orderBy = if (filter.orderBy == "desc") "desc" else "asc",
-        dueDateFilter = filter.dueDateFilter,
-        priorityFilter = filter.priorityFilter.distinct(),
-        labelIds = filter.labelIds.distinct(),
-        includeDone = filter.includeDone,
-        includeTodayAllProjects = filter.includeTodayAllProjects,
-        // Absent unless the user turned it off, like desktop (which removes the key when on).
-        includeOverdue = if (filter.includeOverdue == false) false else null,
-        // Like desktop: a non-empty string is kept (a value from a newer app too), shared_only only
-        // when true, changed_within_days only as 1 or more.
-        assigned = filter.assigned?.takeIf { it.isNotEmpty() },
-        comments = filter.comments?.takeIf { it.isNotEmpty() },
-        sharedOnly = if (filter.sharedOnly) true else null,
-        changedWithinDays = filter.changedDays,
-        reminder = filter.reminder?.takeIf { it.isNotEmpty() },
-        rule = filter.ruleText,
-        ruleIncludeNulls = if (filter.ruleIncludeNulls) true else null,
-        thenBy = filter.thenBy.takeIf { it.isNotEmpty() }?.map {
-            CustomListWireSortKey(it.sortBy, if (it.orderBy == "desc") "desc" else "asc")
-        },
-        unknown = withProKeys(preserving?.filter?.unknown ?: NO_UNKNOWN_FIELDS, filter.pro),
-    ),
-    savedFilterId = savedFilterId,
-    projectView = projectView?.let { CustomListWireProjectView(it.projectId, it.viewId) },
-    importBase = importBase?.toWire(),
-    unknown = preserving?.unknown ?: NO_UNKNOWN_FIELDS,
-)
+fun CustomList.toWire(preserving: CustomListWire? = null): CustomListWire {
+    val cleanCategoryIds = filter.categoryIds.map { it.trim() }.filter { it.isNotEmpty() }.distinct()
+    return CustomListWire(
+        id = id,
+        name = name.trim(),
+        icon = icon,
+        filter = CustomListWireFilter(
+            projectIds = filter.projectIds.distinct(),
+            projectFilterMode = if (filter.projectFilterMode == "exclude") "exclude" else "include",
+            addToProjectId = filter.addToProjectId,
+            sortBy = filter.sortBy,
+            orderBy = if (filter.orderBy == "desc") "desc" else "asc",
+            dueDateFilter = filter.dueDateFilter,
+            priorityFilter = filter.priorityFilter.distinct(),
+            labelIds = filter.labelIds.distinct(),
+            includeDone = filter.includeDone,
+            includeTodayAllProjects = filter.includeTodayAllProjects,
+            // Absent unless the user turned it off, like desktop (which removes the key when on).
+            includeOverdue = if (filter.includeOverdue == false) false else null,
+            // Like desktop: a non-empty string is kept (a value from a newer app too), shared_only only
+            // when true, changed_within_days only as 1 or more.
+            assigned = filter.assigned?.takeIf { it.isNotEmpty() },
+            comments = filter.comments?.takeIf { it.isNotEmpty() },
+            sharedOnly = if (filter.sharedOnly) true else null,
+            changedWithinDays = filter.changedDays,
+            reminder = filter.reminder?.takeIf { it.isNotEmpty() },
+            rule = filter.ruleText,
+            ruleIncludeNulls = if (filter.ruleIncludeNulls) true else null,
+            thenBy = filter.thenBy.takeIf { it.isNotEmpty() }?.map {
+                CustomListWireSortKey(it.sortBy, if (it.orderBy == "desc") "desc" else "asc")
+            },
+            includeSubprojects = if (filter.includeSubprojects) true else null,
+            categoryIds = cleanCategoryIds.takeIf { it.isNotEmpty() },
+            categoryFilterMode = if (cleanCategoryIds.isNotEmpty() && filter.categoryFilterMode == "exclude") "exclude" else null,
+            excludeSubtasks = if (filter.excludeSubtasks) true else null,
+            unknown = withProKeys(preserving?.filter?.unknown ?: NO_UNKNOWN_FIELDS, filter.pro),
+        ),
+        savedFilterId = savedFilterId,
+        projectView = projectView?.let { CustomListWireProjectView(it.projectId, it.viewId) },
+        importBase = importBase?.toWire(),
+        color = normalizeListColor(color),
+        unknown = preserving?.unknown ?: NO_UNKNOWN_FIELDS,
+    )
+}
 
 fun CustomListWire.toDomain(): CustomList = CustomList(
     id = id,
@@ -275,6 +292,10 @@ fun CustomListWire.toDomain(): CustomList = CustomList(
     filter = CustomListFilter(
         projectIds = filter.projectIds.distinct(),
         projectFilterMode = if (filter.projectFilterMode == "exclude") "exclude" else "include",
+        includeSubprojects = filter.includeSubprojects == true,
+        categoryIds = filter.categoryIds.orEmpty().map { it.trim() }.filter { it.isNotEmpty() }.distinct(),
+        categoryFilterMode = if (filter.categoryFilterMode == "exclude") "exclude" else "include",
+        excludeSubtasks = filter.excludeSubtasks == true,
         addToProjectId = filter.addToProjectId,
         sortBy = filter.sortBy,
         orderBy = if (filter.orderBy == "desc") "desc" else "asc",
@@ -297,4 +318,5 @@ fun CustomListWire.toDomain(): CustomList = CustomList(
     savedFilterId = savedFilterId,
     projectView = projectView?.let { ProjectViewRef(it.projectId, it.viewId) },
     importBase = importBase?.toDomain(),
+    color = normalizeListColor(color).orEmpty(),
 )

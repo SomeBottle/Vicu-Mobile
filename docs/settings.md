@@ -69,9 +69,9 @@ Contract section 13; design-system section 5 for the header.
   `ProjectActions` through `ProjectCategoryPreferences` (several keys as one change,
   `SyncedEntries.setAll`). Two people who share a project each file it in a category of their own.
   With none, the project list is as before.
-- Which categories are collapsed in the drawer is per device and lasts as long as the app runs
-  (`DrawerSectionsExpanded`, like collapsed projects). The desktop keeps it in `config.json`
-  (`sidebar_collapsed_categories`, account-specific).
+- Which categories are collapsed in the drawer is per device and remembered (`DrawerFoldPrefsStore`,
+  like collapsed projects and the folded Projects, Lists and Labels sections; section 2). The
+  desktop keeps it in `config.json` (`sidebar_collapsed_categories`, account-specific).
 
 ## Changes with guided organizing
 
@@ -144,10 +144,34 @@ Contract section 12.6, and 11.3 for the key.
 - **Show completed tasks** (Settings, Projects, Display) is a synced preference of the account:
   `projects.show_done`, `true` while it is on and `null` when it is turned off (the default), written
   through `ProjectShowDonePreferences`. Any other value reads as off and is kept until the switch is
-  used. While it is on, every project's list and the Inbox end with a folded Completed row, on every
-  device of the account. The desktop has the same switch under Settings, Projects.
+  used. While it is on, every project's list and the Inbox end with a folded Completed row whenever
+  they have at least one eligible completed task (excluding subtasks of uncompleted parents), on
+  every device of the account. The desktop has the same switch under Settings, Projects.
 - Whether a Completed row is open, and how many of its rows are listed, is not stored: it lasts while
   the screen's view model does (`ProjectCompletedRow`) and is forgotten when the project is left.
+- **Hide dated tasks in Anytime** (Settings, Projects, Display) is a synced preference of the account:
+  `anytime.exclude_dated`, `true` while it is on and `null` when it is turned off (the default),
+  written through `AnytimePreferences`. Any other value reads as off and is kept until the switch is
+  used. While it is on, Anytime (the screen, widgets, and Ask) leaves out tasks that have a due date,
+  on every device of the account. The desktop has the same switch under Settings, Projects, Display.
+
+## Changes with the assistant button
+
+Issue 121; Android only. Vicu can be the phone's digital assistant app, so the assistant gesture or
+a headset's assistant button adds a task by voice, also over the lock screen (`docs/voice-input.md`,
+"Assistant button").
+
+- **Per device**, in `BehaviorPrefsStore`, never synced, kept through a sign-out (Settings, Input,
+  Assistant button; `AssistantButtonPrefs`): what a press does while unlocked (`assistant_press`:
+  `add_task`, the default, or `talk_to_ask`; locked, a press always adds a task), listening over the
+  lock screen (`assistant_over_lock`, on), the tones (`assistant_tones`, on), the buzzes
+  (`assistant_vibrate`, on) and reading the task back through headphones (`assistant_read_back`,
+  off). An unknown `assistant_press` value reads as Add a task. The section is not shown on iOS,
+  which has no `AssistantButtonPlatform`.
+- **Not stored by Vicu**: which app is the digital assistant (the system's assistant role, changed
+  in the system's Default apps screen) and which app answers a Bluetooth headset's button (the
+  system's own "Always" choice for `ACTION_VOICE_COMMAND`). The section reads both each time it
+  shows. Neither moves with a backup.
 
 ## Summary
 
@@ -156,7 +180,7 @@ Contract section 12.6, and 11.3 for the key.
 | The Vikunja server (section 1) | Custom lists, routines and their history, each project's review state, manual task positions, project and label fields | Yes | Yes (it is on the server) | Not needed |
 | Device preferences, DataStore (section 2) | Almost everything on the Settings screen | No | Yes, except the ones holding the account's ids | Android: most; iOS: none |
 | The session, `TokenStorage` (section 3) | Server, sign-in method, tokens, **the Inbox project** | No | No | No |
-| Widget configuration and state (section 4) | Which view each widget shows, the rows it last drew | No | Android: cleared; iOS: kept, but a project or custom list of the old account is no longer shown | No |
+| Widget configuration and state (section 4) | Which view each widget shows, how it looks (Android), the rows it last drew | No | Android: the view is cleared, the look is kept; iOS: kept, but a project or custom list of the old account is no longer shown | No |
 | Saved UI state (section 5) | Open dialogs, drafts, the screen and tab | No | Not applicable | No |
 
 Neither app writes Vikunja's own user settings (`settings` in `GET user`,
@@ -224,16 +248,17 @@ cloud backup and device transfer (section 8). The desktop column names the deskt
 | Store (file) | What it holds, and where it is set | Sign-out | Android backup | Desktop counterpart |
 |---|---|---|---|---|
 | `ThemePrefsStore` (`theme_prefs`) | `theme_mode` system, light or dark; `pure_black` (black surfaces in the dark theme, for OLED screens); `use_device_colors` (Android 12 and later). General, Appearance | Kept | Included | `theme` (none for `pure_black`) |
-| `BehaviorPrefsStore` (`behavior_prefs`) | Completion sound on and the chosen sound; confirm before delete; "Move dated tasks out of Inbox"; what a swipe right and a swipe left do (`swipe_right`, `swipe_left`, Gestures; `swipe_left` replaces the older `schedule_action`, read until it is written); keep the entry sheet open; the quick-add chips: which are pinned (`entry_chips_pinned`, never written is Standard, empty is Minimal), their order (`entry_chip_order`) and open at full height (`entry_open_full`), names of a newer version kept; left-handed + button; subtask display; task row density (`row_density`); subproject display; progress rings and open task counts in the drawer; the drawer's arrangement: the views hidden from it (`hidden_drawer_views`), the bottom bar's views it lists as well (`drawer_bar_views`) and the order of its views and blocks (`drawer_order`, empty for the default); the planner on or off (`planner_enabled`), routines on its timeline (`planner_show_routines`), whether Today opens on Day (`planner_today_day_view`), the evening nudge (`planner_nudge`), the Plan drawer's last list (`planner_source`). General, Input, Plan, and Projects, Display | Kept | Included | `task_completion_sound_enabled` / `_path`, `confirm_before_delete`, `subtask_display`, `row_density`, `show_project_progress`, `sidebar_hidden_lists`, `sidebar_order`, `planner_enabled`, `planner_show_routines`, `planner_view`, `planner_source` |
+| `BehaviorPrefsStore` (`behavior_prefs`) | Completion sound on and the chosen sound; confirm before delete; "Move dated tasks out of Inbox"; what a swipe right and a swipe left do (`swipe_right`, `swipe_left`, Gestures; `swipe_left` replaces the older `schedule_action`, read until it is written); keep the entry sheet open; the quick-add chips: which are pinned (`entry_chips_pinned`, never written is Standard, empty is Minimal), their order (`entry_chip_order`) and open at full height (`entry_open_full`), names of a newer version kept; left-handed + button; subtask display; task row density (`row_density`); subproject display; progress rings and open task counts in the drawer (with `include_subproject_task_count` to roll up subprojects into parent counts); the drawer's arrangement: the views hidden from it (`hidden_drawer_views`), the bottom bar's views it lists as well (`drawer_bar_views`) and the order of its views and blocks (`drawer_order`, empty for the default); the planner on or off (`planner_enabled`), routines on its timeline (`planner_show_routines`), whether Today opens on Day (`planner_today_day_view`), the evening nudge (`planner_nudge`), the Plan drawer's last list (`planner_source`); the assistant button (`assistant_press`, `assistant_over_lock`, `assistant_tones`, `assistant_vibrate`, `assistant_read_back`; Android only). General, Input, Plan, and Projects, Display | Kept | Included | `task_completion_sound_enabled` / `_path`, `confirm_before_delete`, `subtask_display`, `row_density`, `show_project_progress`, `show_project_task_count`, `include_subproject_task_count`, `sidebar_hidden_lists`, `sidebar_order`, `planner_enabled`, `planner_show_routines`, `planner_view`, `planner_source` |
 | `NlpPrefsStore` (`nlp_prefs`) | Quick-add parsing on, Todoist or Vikunja syntax, "!" means today. Input, Parsing | Kept | Included | `nlp_enabled`, `nlp_syntax_mode`, `exclamation_today` |
 | `NotificationPrefsStore` (`notification_prefs`) | Task reminders; morning and afternoon summaries with their times; what the summary counts (overdue, due today, upcoming); sound; the default reminder (offset and what it is relative to); the count on the app icon (`today_count_badge`, off by default: the number of tasks on the Today list, a badge on iOS and a silent notification on Android). Notifications tab | Kept (the summaries are cancelled with the account's background work; the icon count goes until the next sign-in) | Included | `notifications_*` keys, `show_today_overdue_badge` |
 | `ReviewPrefsStore` (`review_prefs`) | Review on; default cadence (14 days); leave the Inbox out. Projects, Review | Kept | Included | `review.enabled`, `.default_cadence_days`, `.exclude_inbox` |
 | `LogbookPrefsStore` (`logbook_prefs`) | Logbook retention on, and its days. General, Logbook | Kept | Included | None |
 | `RoutinePrefsStore` (`routine_prefs`) | Routines on, shown in Today and how many due now Today shows (General, Routines); Today's routine section folded (its header); "Pause all reminders" (Routines menu); this device's routine device id | Partly: keeps the General choices and the fold, drops the pause and the device id | Excluded | `routines_enabled`, `routines_in_today`, `routines_today_limit`, `routines_today_folded` |
 | `WidgetPrefsStore` (`widget_prefs`) | Widget smart add, widget opens in context, the task widget's voice button (`widget_voice_button`, on unless turned off; Android only, the iOS widget has none). General, Widget. Read by both platforms' widgets | Cleared | Included | None |
-| `BottomBarPrefsStore` (`bottom_bar_prefs`) | The three bottom bar slots (smart list, project or custom list, with icon and colour), smart list colours. General, Bottom bar. Holds project and list ids | Cleared | Included | None |
+| `BottomBarPrefsStore` (`bottom_bar_prefs`) | The three bottom bar slots (smart list, project or custom list, with icon and colour), smart list colours, the optional second row of three (`bottom_bar_second_row_json`, kept while `bottom_bar_second_row_enabled` is off), the row the bar showed last (`bottom_bar_shown_row`) and whether the one-time "Swipe the bar for your second row" message was shown (`bottom_bar_swipe_hint_shown`). General, Bottom bar. Holds project and list ids | Cleared | Included | None |
 | `LabelOrderPrefsStore` (`label_order_prefs`) | The drawer's label order (label ids). Dragging labels in the drawer. Vikunja has no label position | Cleared | Included | None |
-| `ProjectSectionPrefsStore` (`project_section_prefs`) | Collapsed sections, per project. Collapsing a section in a project | Cleared | Included | `sidebar_collapsed_projects` (the sidebar, not sections) |
+| `ProjectSectionPrefsStore` (`project_section_prefs`) | Collapsed sections, per project. Collapsing a section in a project | Cleared | Included | None |
+| `DrawerFoldPrefsStore` (`drawer_folds`) | What is folded in the drawer: the Projects, Lists and Labels sections (`projects_folded`, `lists_folded`, `labels_folded`), and the projects and categories folded inside Projects (`folded_project_ids`, `folded_category_ids`). Only what is folded is written. The section headers, a project's chevron and a category header in the drawer | Partly: keeps the sections, drops the project and category ids | Included | `sidebar_collapsed_blocks`, `sidebar_collapsed_projects`, `sidebar_collapsed_categories` |
 | `SavedPlacesStore` (`saved_places`) | Where this phone found each saved place (position and address, by place id), and the one-time move flag. The places' ids and names sync (`place.<id>`, `LocationRepository`); positions never do. Notifications, Places, and "Save as place" in the location reminder | Kept | Excluded (privacy: positions stay on the device) | Reads the synced names, has no positions |
 | `CustomListStore` (`custom_lists`) | The local copy of the synced custom lists and their sync state (`custom_lists_sync_v1`: device id, document, dirty, carrier id, last sync), plus the older plain list kept for widgets and downgrades | Cleared (`clearLocal`) | Excluded | `custom_lists`, `custom_lists_sync` |
 | `CalendarPrefsStore` (`calendar_prefs`) | Each phone calendar's choices on the Plan screen (contract 20.9): shown, colour, counts as busy, Busy only, by the calendar provider's id. Plan settings, Calendars | Kept | Excluded (calendar ids differ per device) | The desktop's calendar links (`calendar-feeds.json`) |
@@ -258,6 +283,7 @@ Stores that hold app state, not settings:
 | `KeptTranscriptStore` (`ai_kept_transcript`) | A dictation the model could not turn into tasks, kept until it is added or discarded | Cleared | Excluded |
 | `AiKeyStore` (Android: Tink-encrypted DataStore `ai_keys`; iOS: the Keychain) | The provider's API key, per provider, and per address for a typed provider (Other, Ollama, Open WebUI). Never synced, never logged | Kept (a device setting); "Delete assistant data" removes it | Excluded |
 | Speech models (files in `noBackupFilesDir/speech-models`, iOS Application Support excluded from backup) | Downloaded Whisper and Parakeet models, checked by SHA-256 | Kept | Excluded |
+| `UpdatePrefsStore` (`update_check`) | Settings, About (issue 123): "Tell me about new versions" (`auto_check`, on unless turned off), when a check last reached GitHub (`last_check`), the newest release it found (`latest`: version, page, APK address, notes, date), the version Skip this version silenced (`skipped_version`) and the version the message already announced (`announced_version`). Only an install from GitHub checks; Google Play, the App Store, TestFlight and test builds never do | Kept (it is about the app, not the account) | Excluded |
 | `AndroidSpeechInput` (SharedPreferences `speech_input`, Android only) | Whether the first hold of + asked for the microphone, so a refusal is told apart from never asked | Kept | Included |
 
 ---
@@ -294,9 +320,10 @@ backup API token this device created, the install id, and **the Inbox project**.
 | | Android | iOS |
 |---|---|---|
 | Which view a widget shows | DataStore `widget_configs`, key `config_<appWidgetId>`, written by `WidgetConfigActivity` | The widget's WidgetKit configuration (`SelectViewIntent`; ids such as `today`, `project-12`, `list-<id>`). WidgetKit stores it, not the app |
-| What a widget shows | Glance state files `widget_state_*` and `routine_widget_state_*` in the no-backup folder (`WidgetStateFiles`) | JSON files in the App Group (`widgets/catalog.json`, `widgets/views/<key>.json`, `widgets/routines.json`), written by `IosWidgetSnapshots`; widget button taps wait in `widgets/actions/` until the app reads them |
+| What a widget shows | Glance state files `widget_state_*`, `routine_widget_state_*` and `quick_add_widget_state_*` in the no-backup folder (`WidgetStateFiles`) | JSON files in the App Group (`widgets/catalog.json`, `widgets/views/<key>.json`, `widgets/routines.json`), written by `IosWidgetSnapshots`; widget button taps wait in `widgets/actions/` until the app reads them |
+| How a widget looks | `WidgetAppearance` (background: App colour, Neutral, Black or White; opacity 0 to 100% in five stops; text size Small, Default or Large), per widget, set in the widget's own settings (the launcher's edit button on the widget). Tasks: in its `widget_configs` entry (`appearance`; the older `transparentBackground` reads as App colour at 0%). Routines and Quick add: in the widget's Glance state (`widget_appearance`, `WidgetAppearanceState`), set in `WidgetAppearanceActivity`, which Android 12 and later offer (`res/xml-v31`); Quick add has no text size | None: iOS draws the widget's container itself, on the neutral page colour |
 | Widget preferences | `WidgetPrefsStore` (section 2) | The same store |
-| On sign-out | Configurations cleared (`clearWidgetConfigurations`); the widgets fall back to Today | Configurations kept (WidgetKit owns them). `clearWidgetConfigurations` retires the account's tag (`widgets/account`): the ids of projects and custom lists carry it (`project-12@<tag>`), so a widget chosen under another account says to choose another list. Smart lists show whichever account is signed in. Widget taps not taken in yet are dropped. The snapshots are rewritten to the signed-out state |
+| On sign-out | The view is cleared and the look kept (`clearWidgetConfigurations`, `WidgetConfig.withoutAccount`); the widgets fall back to Today | Configurations kept (WidgetKit owns them). `clearWidgetConfigurations` retires the account's tag (`widgets/account`): the ids of projects and custom lists carry it (`project-12@<tag>`), so a widget chosen under another account says to choose another list. Smart lists show whichever account is signed in. Widget taps not taken in yet are dropped. The snapshots are rewritten to the signed-out state |
 | Backup | Excluded | Excluded: `widgets/` and `share-inbox/` in the App Group are marked |
 
 `TaskWidgetStates` (common code) builds what both platforms' task widgets show, from the
@@ -375,11 +402,12 @@ merged in the main process.
   widget state is in the no-backup folder.
 - Included: `theme_prefs`, `behavior_prefs`, `nlp_prefs`, `notification_prefs`, `review_prefs`,
   `logbook_prefs`, `notification_permission`, `widget_prefs`, `bottom_bar_prefs`,
-  `label_order_prefs` and `project_section_prefs`.
+  `label_order_prefs`, `project_section_prefs` and `drawer_folds`.
 
 A restored phone has no session, so its first sign-in is a WIPE_ALL. That clears four of the
 included stores again (`widget_prefs`, `bottom_bar_prefs`, `label_order_prefs`,
-`project_section_prefs`). Theme, behaviour, quick add, notifications, review and logbook choices
+`project_section_prefs`) and the folded projects and categories of `drawer_folds`. Theme,
+behaviour, quick add, notifications, review and logbook choices and the drawer's folded sections
 do come back.
 
 ### 8.2 iOS

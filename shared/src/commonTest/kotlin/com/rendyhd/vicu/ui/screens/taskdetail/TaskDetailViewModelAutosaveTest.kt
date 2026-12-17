@@ -123,6 +123,50 @@ class TaskDetailViewModelAutosaveTest {
         return rig to vm
     }
 
+    // --- deleting ---
+
+    @Test
+    fun `a delete that is answered late does not close the task opened meanwhile`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val (rig, vm) = opened {
+            it.tasks.put(task(43, "Call Sam"))
+            it.tasks.deleteGate = gate
+        }
+        vm.deleteTask()
+        runCurrent()
+        vm.loadTask(43)
+        runCurrent()
+
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals("Call Sam", vm.uiState.value.task?.title)
+        assertEquals(false, vm.uiState.value.isDeleted)
+        assertNull(vm.uiState.value.error)
+        rig.close()
+    }
+
+    @Test
+    fun `a delete refused after another task was opened is said app-wide`() = runTest {
+        val gate = CompletableDeferred<Unit>()
+        val (rig, vm) = opened {
+            it.tasks.put(task(43, "Call Sam"))
+            it.tasks.deleteGate = gate
+            it.tasks.deleteResult = NetworkResult.Error("no")
+        }
+        vm.deleteTask()
+        runCurrent()
+        vm.loadTask(43)
+        runCurrent()
+
+        gate.complete(Unit)
+        runCurrent()
+
+        assertEquals(1, rig.contents.size)
+        assertNull(vm.uiState.value.error, "the open task is not the one that was refused")
+        rig.close()
+    }
+
     // --- debounce ---
 
     @Test
@@ -497,6 +541,21 @@ class TaskDetailViewModelAutosaveTest {
         vm.loadTask(42)
         runCurrent()
         assertNotEquals(null, vm.uiState.value.task)
+        rig.close()
+    }
+
+    @Test
+    fun `manual start date and flag edits mark their token types as manually edited`() = runTest {
+        val (rig, vm) = opened()
+
+        vm.setStartDate(kotlinx.datetime.LocalDate(2026, 11, 20))
+        vm.setFlag(true)
+        vm.markManuallyEdited(TokenType.ESTIMATE)
+
+        val edited = vm.uiState.value.manuallyEditedTypes
+        assertTrue(TokenType.START in edited)
+        assertTrue(TokenType.FLAG in edited)
+        assertTrue(TokenType.ESTIMATE in edited)
         rig.close()
     }
 }

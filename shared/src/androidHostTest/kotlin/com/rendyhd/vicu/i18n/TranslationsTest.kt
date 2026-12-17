@@ -85,6 +85,24 @@ class TranslationsTest {
     }
 
     /**
+     * Compose resources fill only positional placeholders: a bare `%d` or `%s` stays on screen as it
+     * is ("%d tasks"), so every argument is `%1$d`, `%2$s`.
+     */
+    @Test
+    fun `every placeholder is positional`() {
+        val problems = mutableListOf<String>()
+        for ((folder, catalog) in listOf("values" to source) + translations.keys.map { it to read(File(resources, "$it/strings.xml")) }) {
+            val texts = catalog.strings.map { it.key to it.value } +
+                catalog.plurals.flatMap { (key, items) -> items.map { (quantity, text) -> "$key ($quantity)" to text } }
+            for ((key, text) in texts) {
+                val bare = arguments(text).filter { !Regex("""^%\d+\$""").containsMatchIn(it) }
+                if (bare.isNotEmpty()) problems += "$folder/strings.xml $key: $bare is not positional"
+            }
+        }
+        assertTrue(problems.joinToString("\n"), problems.isEmpty())
+    }
+
+    /**
      * Compose resources read only `\n`, `\t`, `\uXXXX` and `\\` as escapes: an Android-style `\'`
      * or `\"` shows its backslash on screen ("Can\'t reach the server").
      */
@@ -155,8 +173,13 @@ class TranslationsTest {
         val plist = File(root, "iosApp/Vicu/Info.plist").readText().replace("\r\n", "\n")
         val block = Regex("""<key>CFBundleLocalizations</key>\s*<array>(.*?)</array>""", RegexOption.DOT_MATCHES_ALL).find(plist)?.groupValues?.get(1).orEmpty()
         val ios = Regex("<string>([^<]+)</string>").findAll(block).map { it.groupValues[1] }.sorted().toList()
+        // XcodeGen writes Info.plist anew from project.yml, so the list in project.yml is the one a build gets.
+        val yml = File(root, "iosApp/project.yml").readText().replace("\r\n", "\n")
+        val ymlBlock = Regex("""( +)CFBundleLocalizations:\n((?:\1  - [^\n]*\n)+)""").find(yml)?.groupValues?.get(2).orEmpty()
+        val iosProject = Regex("- \"([^\"]+)\"").findAll(ymlBlock).map { it.groupValues[1] }.sorted().toList()
         val hint = "run ./gradlew syncLanguages and commit what it writes"
         assertEquals("app/src/main/res/xml/locales_config.xml: $hint", tags, android)
+        assertEquals("iosApp/project.yml CFBundleLocalizations: $hint", tags, iosProject)
         assertEquals("iosApp/Vicu/Info.plist CFBundleLocalizations: $hint", tags, ios)
     }
 

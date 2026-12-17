@@ -20,6 +20,7 @@ import com.rendyhd.vicu.domain.model.TaskOrder
 import com.rendyhd.vicu.domain.repository.LogbookPage
 import com.rendyhd.vicu.domain.repository.ProjectDonePage
 import com.rendyhd.vicu.util.WorkModeClause
+import com.rendyhd.vicu.util.StandaloneProjectsRules
 import com.rendyhd.vicu.domain.repository.QuickDue
 import com.rendyhd.vicu.domain.repository.TaskRepository
 import com.rendyhd.vicu.domain.repository.PlatformRepositoryHooks
@@ -44,6 +45,7 @@ import com.rendyhd.vicu.util.TimeBlocks
 import com.rendyhd.vicu.util.planDrop
 import com.rendyhd.vicu.util.withListedPositions
 import com.rendyhd.vicu.util.withoutNestedSubtasks
+import com.rendyhd.vicu.util.withoutSubtasksOfOpenParents
 import com.rendyhd.vicu.worker.MissingResourceCheck
 import kotlinx.coroutines.CancellationException
 import kotlinx.coroutines.CoroutineDispatcher
@@ -103,6 +105,8 @@ class TaskRepositoryImpl(
     private val workMode: WorkModeSource? = null,
     /** Moves a new subtask to the end of its parent's list (cross-app semantics 19.1); none in tests. */
     private val subtaskPlacer: SubtaskPlacer? = null,
+    /** Standalone lists (contract 25): narrows the Logbook's server listing; none in tests. */
+    private val standaloneProjects: StandaloneProjectsSource? = null,
 ) : TaskRepository {
 
     private val carrierWriter = RoutineCarrierWriter(api, json)
@@ -139,9 +143,21 @@ class TaskRepositoryImpl(
          * (contract 12.6), with the Work and Personal clause when the mode narrows (22.9); null when
          * the mode shows nothing of it, and nothing is asked.
          */
-        internal fun projectDoneClause(projectId: Long, work: WorkModeClause?): String? {
-            if (work?.empty == true) return null
-            val own = "project = $projectId"
+        internal fun projectDoneClause(projectId: Long, work: WorkModeClause?): String? =
+            projectsDoneClause(setOf(projectId), work)
+
+        /**
+         * The clause after `done = true` that narrows a completed listing to [projectIds] (a project
+         * and its active sections, contract 12.6 & 25.4), with the Work and Personal clause when
+         * the mode narrows (22.9); null when nothing can match.
+         */
+        internal fun projectsDoneClause(projectIds: Set<Long>, work: WorkModeClause?): String? {
+            if (projectIds.isEmpty() || work?.empty == true) return null
+            val own = if (projectIds.size == 1) {
+                "project = ${projectIds.first()}"
+            } else {
+                "project in ${projectIds.sorted().joinToString(", ")}"
+            }
             val narrowed = work?.clause?.takeIf { it.isNotBlank() } ?: return own
             return "$own && $narrowed"
         }
@@ -203,10 +219,34 @@ class TaskRepositoryImpl(
     private suspend fun dropIfDeleted(taskId: Long, e: Exception): Boolean {
         if (e !is VikunjaApiException || e.httpStatus != 404) return false
         if (!missing.taskGone(taskId, e)) return false
-        platformHooks.cancelAlarm(taskId)
+        safeCancelAlarm(taskId)
         taskDao.deleteById(taskId)
         platformHooks.updateWidgets()
         return true
+    }
+
+    /**
+     * Local alarm scheduling is a best-effort OS side effect and must never fail or roll back a
+     * task write that already succeeded on the server or in Room (issue #131).
+     */
+    private suspend fun safeScheduleAlarm(task: Task) {
+        try {
+            platformHooks.scheduleAlarm(task)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(TAG, "Could not schedule alarm for task ${task.id}: ${e.message}")
+        }
+    }
+
+    private suspend fun safeCancelAlarm(taskId: Long) {
+        try {
+            platformHooks.cancelAlarm(taskId)
+        } catch (e: CancellationException) {
+            throw e
+        } catch (e: Exception) {
+            Logger.w(TAG, "Could not cancel alarm for task $taskId: ${e.message}")
+        }
     }
 
     private val completionBatchesMutex = Mutex()
@@ -311,6 +351,7 @@ class TaskRepositoryImpl(
         return try {
             positioner.withoutPositionsChanging {
                 val listed = readListPositions(projectId) ?: return@withoutPositionsChanging
+                listed.values.maxOrNull()?.let { positioner.noteObservedMax(projectId, it) }
                 val cached = taskDao.getByIds(listed.keys.toList()).associateBy { it.id }
                 val changed = listed.filter { (id, position) -> cached[id]?.let { it.position != position } == true }
                 if (changed.isNotEmpty()) taskDao.updatePositions(changed)
@@ -473,12 +514,12 @@ class TaskRepositoryImpl(
             entities.toTopLevelTasks()
         }.flowOn(mappingDispatcher)
 
-    override fun getLogbookTasks(): Flow<List<Task>> =
+    override fun getLogbookTasks(limit: Int?): Flow<List<Task>> =
         logbookPrefsStore.getPrefs()
             .map { if (it.enabled) DateUtils.isoDaysAgo(it.retentionDays) else "" }
             .distinctUntilChanged()
             .flatMapLatest { cutoff ->
-                taskDao.getLogbookTasks(cutoff).distinctUntilChanged().map { entities ->
+                taskDao.getLogbookTasks(cutoff, limit ?: -1).distinctUntilChanged().map { entities ->
                     entities.toTopLevelTasks()
                 }
             }
@@ -493,6 +534,14 @@ class TaskRepositoryImpl(
         taskDao.getByProjectId(projectId).distinctUntilChanged().map { entities ->
             entities.filter { it.done }.toTasks()
         }.flowOn(mappingDispatcher)
+
+    override fun getProjectsDoneTasks(projectIds: Set<Long>): Flow<List<Task>> = when {
+        projectIds.isEmpty() -> flowOf(emptyList())
+        projectIds.size == 1 -> getProjectDoneTasks(projectIds.first())
+        else -> taskDao.getAllTasksFlow().distinctUntilChanged().map { entities ->
+            entities.filter { it.done && it.projectId in projectIds }.toTasks()
+        }.flowOn(mappingDispatcher)
+    }
 
     override fun getById(id: Long): Flow<Task?> =
         taskDao.getById(id).map { entity ->
@@ -539,7 +588,7 @@ class TaskRepositoryImpl(
             val responseEntity = with(taskMapper) { responseDto.toEntity() }.copy(position = positionOfNewTask(task))
             taskDao.upsert(responseEntity)
             val created = with(taskMapper) { responseEntity.toDomain() }
-            platformHooks.scheduleAlarm(created)
+            safeScheduleAlarm(created)
             // The server puts a new task at the top; moving it to the end happens in the
             // background, so the create returns as soon as the task exists. Metadata tasks
             // (routine carriers) are hidden from every list, so their position does not matter.
@@ -586,7 +635,7 @@ class TaskRepositoryImpl(
         queueTaskAction(tempId, "create", json.encodeToString(Task.serializer(), localTask))
         // The reminders must fire without waiting for the sync. The alarm is keyed by the
         // temporary id; the sync cancels it and schedules the real one when the create replays.
-        platformHooks.scheduleAlarm(localTask)
+        safeScheduleAlarm(localTask)
         platformHooks.updateWidgets()
         return localTask
     }
@@ -646,7 +695,7 @@ class TaskRepositoryImpl(
             queue = {
                 queueTaskAction(task.id, "update", queuedUpdatePayload(task, NotesMerge.withBase(patch, base)))
                 // The reminders may have changed with this edit; the alarms follow the local row.
-                platformHooks.scheduleAlarm(task)
+                if (!goneWithDelete(task.id)) safeScheduleAlarm(task)
                 platformHooks.updateWidgets()
                 NetworkResult.Success(task)
             },
@@ -654,7 +703,7 @@ class TaskRepositoryImpl(
                 if (dropIfDeleted(task.id, e)) {
                     deletedElsewhere()
                 } else {
-                    previous?.let { taskDao.upsert(it) }
+                    previous?.let { taskDao.upsertUnlessDeleted(it, pendingActionDao) }
                     NetworkResult.Error(e.message ?: "Failed to update task")
                 }
             },
@@ -677,7 +726,7 @@ class TaskRepositoryImpl(
         }
         queueTaskAction(task.id, "update", json.encodeToString(Task.serializer(), task))
         // A task that only exists here: its reminders may have changed with this edit.
-        platformHooks.scheduleAlarm(task)
+        safeScheduleAlarm(task)
         platformHooks.updateWidgets()
         return NetworkResult.Success(task)
     }
@@ -692,10 +741,10 @@ class TaskRepositoryImpl(
         }
         val responseDto = carrierWrite ?: sendWithNotesCheck(task.id, patch, notesBase)
         val responseEntity = with(taskMapper) { responseDto.toEntity() }
-        taskDao.upsert(responseEntity)
+        val stored = taskDao.upsertUnlessDeleted(responseEntity, pendingActionDao)
 
         val updated = with(taskMapper) { responseEntity.toDomain() }
-        platformHooks.scheduleAlarm(updated)
+        if (stored) safeScheduleAlarm(updated)
         platformHooks.updateWidgets()
         return NetworkResult.Success(updated)
     }
@@ -807,7 +856,7 @@ class TaskRepositoryImpl(
     private suspend fun deleteSingle(taskId: Long): NetworkResult<Unit> {
         if (taskId < 0L) {
             val outcome = changeLocalTask(taskId) {
-                platformHooks.cancelAlarm(taskId)
+                safeCancelAlarm(taskId)
                 taskDao.deleteById(taskId)
                 queueTaskAction(taskId, "delete", "")
                 platformHooks.updateWidgets()
@@ -818,22 +867,28 @@ class TaskRepositoryImpl(
                 is LocalChange.Created -> deleteSingle(outcome.realId)
             }
         }
-        platformHooks.cancelAlarm(taskId)
+        // Not through the gate's "send it now": the delete is stored in the queue before the row goes,
+        // and the sync sends it. Nobody waits for the server (one that accepts the connection and never
+        // answers took 10 s per task, Vicu-Mobile#140), the delete survives the process being killed,
+        // and the queued action keeps a refresh from bringing the row back. A refused delete becomes a
+        // failed change; discarding it reads the task from the server again.
+        withContext(NonCancellable) {
+            queueTaskAction(taskId, "delete", "")
+            safeCancelAlarm(taskId)
+            taskDao.deleteById(taskId)
+            platformHooks.updateWidgets()
+        }
+        return NetworkResult.Success(Unit)
+    }
+
+    /**
+     * True when task [taskId] was deleted here and the delete is still on its way. A change to it that
+     * was running at that moment has written its row again: it is removed.
+     */
+    private suspend fun goneWithDelete(taskId: Long): Boolean {
+        if (taskId !in pendingActionDao.getTaskIdsWithPendingDelete()) return false
         taskDao.deleteById(taskId)
-        return writeGate.sendOrQueue(
-            taskId = taskId,
-            send = {
-                api.deleteTask(taskId)
-                platformHooks.updateWidgets()
-                NetworkResult.Success(Unit)
-            },
-            queue = {
-                queueTaskAction(taskId, "delete", "")
-                platformHooks.updateWidgets()
-                NetworkResult.Success(Unit)
-            },
-            refused = { e -> NetworkResult.Error(e.message ?: "Failed to delete task") },
-        )
+        return true
     }
 
     override suspend fun createSubtask(parentTaskId: Long, subtask: Task): NetworkResult<Task> {
@@ -867,7 +922,7 @@ class TaskRepositoryImpl(
 
             val createdSubtask = with(taskMapper) { linkedChildEntity.toDomain() }
             // Like any new task: its reminders are armed, and it goes to the end of its list.
-            platformHooks.scheduleAlarm(createdSubtask)
+            safeScheduleAlarm(createdSubtask)
             if (!HiddenTasks.isHidden(subtask.description)) {
                 positioner.anchorAtEndInBackground(subtask.projectId, createdSubtask.id)
                 // Vikunja puts a new task first in every view: the subtask goes to the end of its list.
@@ -1057,7 +1112,7 @@ class TaskRepositoryImpl(
                     "toggle_done",
                     queuedUpdatePayload(toggled, patch),
                 )
-                if (toggled.done) platformHooks.cancelAlarm(subtask.id)
+                if (toggled.done) safeCancelAlarm(subtask.id)
                 platformHooks.updateWidgets()
                 NetworkResult.Success(toggled)
             }
@@ -1076,7 +1131,8 @@ class TaskRepositoryImpl(
                 "toggle_done",
                 queuedUpdatePayload(toggled, queuedDonePatch(patch, completedDue)),
             )
-            if (toggled.done) platformHooks.cancelAlarm(subtask.id)
+            if (toggled.done) safeCancelAlarm(subtask.id)
+            goneWithDelete(subtask.id)
             platformHooks.updateWidgets()
             NetworkResult.Success(toggled)
         }
@@ -1090,11 +1146,11 @@ class TaskRepositoryImpl(
                 }
                 val responseDto = api.updateTask(subtask.id, patch)
                 val responseEntity = with(taskMapper) { responseDto.toEntity() }
-                taskDao.upsert(responseEntity)
+                val stored = taskDao.upsertUnlessDeleted(responseEntity, pendingActionDao)
                 val result = with(taskMapper) { responseEntity.toDomain() }
                 if (targetDone) noteAdvanced(current, result)
                 updateParentDoneReferences(result, responseDto.done, parentTaskId)
-                if (result.done) platformHooks.cancelAlarm(subtask.id) else platformHooks.scheduleAlarm(result)
+                if (result.done || !stored) safeCancelAlarm(subtask.id) else safeScheduleAlarm(result)
                 platformHooks.updateWidgets()
                 NetworkResult.Success(result)
             },
@@ -1103,7 +1159,7 @@ class TaskRepositoryImpl(
                 if (dropIfDeleted(subtask.id, e)) {
                     deletedElsewhere()
                 } else {
-                    cached?.let { taskDao.upsert(it) }
+                    cached?.let { taskDao.upsertUnlessDeleted(it, pendingActionDao) }
                     updateParentDoneReferences(current, current.done, parentTaskId)
                     NetworkResult.Error(e.message ?: "Failed to update subtask")
                 }
@@ -1116,22 +1172,24 @@ class TaskRepositoryImpl(
         done: Boolean,
         explicitParentId: Long? = null,
     ) {
-        val parentIds = buildSet {
+        val relatedIds = buildSet {
             explicitParentId?.let(::add)
             task.relatedTasks[RelationKind.PARENTTASK].orEmpty().forEach { add(it.id) }
+            task.relatedTasks[RelationKind.SUBTASK].orEmpty().forEach { add(it.id) }
             taskDao.getByIdSync(task.id)?.let { entity ->
-                with(taskMapper) { entity.toDomain() }
-                    .relatedTasks[RelationKind.PARENTTASK]
-                    .orEmpty()
-                    .forEach { add(it.id) }
+                val cached = with(taskMapper) { entity.toDomain() }
+                cached.relatedTasks[RelationKind.PARENTTASK].orEmpty().forEach { add(it.id) }
+                cached.relatedTasks[RelationKind.SUBTASK].orEmpty().forEach { add(it.id) }
             }
+            remove(task.id)
         }
-        // Read, change and write one parent row at a time: siblings completed together (a bulk
+        // Read, change and write one related row at a time: siblings completed together (a bulk
         // complete runs several at once) would otherwise overwrite each other's change.
         parentReferenceMutex.withLock {
-            parentIds.forEach { parentId ->
-                taskDao.getByIdSync(parentId)?.let { parent ->
-                    taskDao.upsert(with(taskMapper) { parent.withRelatedTaskDone(task.id, done) })
+            relatedIds.forEach { relatedId ->
+                taskDao.getByIdSync(relatedId)?.let { related ->
+                    val updated = with(taskMapper) { related.withRelatedTaskDone(task.id, done) }
+                    if (updated != related) taskDao.upsert(updated)
                 }
             }
         }
@@ -1326,9 +1384,9 @@ class TaskRepositoryImpl(
         if (RepeatCompletion.decide(completedDue, server) == RepeatCompletion.Decision.SEND) return null
         Logger.d(TAG, "Task $taskId: this occurrence was completed elsewhere; the completion is not sent")
         val entity = with(taskMapper) { server.toEntity() }
-        taskDao.upsert(entity)
+        val stored = taskDao.upsertUnlessDeleted(entity, pendingActionDao)
         val result = with(taskMapper) { entity.toDomain() }
-        if (result.done) platformHooks.cancelAlarm(taskId) else platformHooks.scheduleAlarm(result)
+        if (result.done || !stored) safeCancelAlarm(taskId) else safeScheduleAlarm(result)
         platformHooks.updateWidgets()
         return result
     }
@@ -1388,7 +1446,7 @@ class TaskRepositoryImpl(
                     queuedUpdatePayload(toggled, patch),
                 )
                 updateParentDoneReferences(toggled, toggled.done)
-                if (toggled.done) platformHooks.cancelAlarm(task.id)
+                if (toggled.done) safeCancelAlarm(task.id)
                 platformHooks.updateWidgets()
                 NetworkResult.Success(toggled)
             }
@@ -1407,8 +1465,9 @@ class TaskRepositoryImpl(
             )
             updateParentDoneReferences(toggled, toggled.done)
             if (toggled.done) {
-                platformHooks.cancelAlarm(task.id)
+                safeCancelAlarm(task.id)
             }
+            goneWithDelete(task.id)
             platformHooks.updateWidgets()
             NetworkResult.Success(toggled)
         }
@@ -1425,14 +1484,14 @@ class TaskRepositoryImpl(
                 // Store what the server answered: the task as it is now, with its relations and
                 // attachments. A repeating task comes back still open with its next due date.
                 // Lists keep the row on screen themselves for a moment (CompletionHold).
-                taskDao.upsert(responseEntity)
+                val stored = taskDao.upsertUnlessDeleted(responseEntity, pendingActionDao)
                 val result = with(taskMapper) { responseEntity.toDomain() }
                 if (targetDone) noteAdvanced(current, result)
                 updateParentDoneReferences(toggled, responseDto.done)
-                if (result.done) {
-                    platformHooks.cancelAlarm(task.id)
+                if (result.done || !stored) {
+                    safeCancelAlarm(task.id)
                 } else {
-                    platformHooks.scheduleAlarm(result)
+                    safeScheduleAlarm(result)
                 }
                 platformHooks.updateWidgets()
                 NetworkResult.Success(result)
@@ -1479,10 +1538,12 @@ class TaskRepositoryImpl(
             } else {
                 null
             }
-            // In Work or Personal the listing is narrowed (22.9); when the mode shows nothing nothing is asked.
-            val clause = workMode?.currentState()?.takeIf { it.filtering }?.clause
-            if (clause?.empty == true) return NetworkResult.Success(LogbookPage(page, false))
-            val loaded = refresher.loadCompletedPage(page, LOGBOOK_PAGE_SIZE, completedSince, clause?.clause)
+            // In Work or Personal the listing is narrowed (22.9), and standalone lists are excluded (25.3).
+            val workClause = workMode?.currentState()?.takeIf { it.filtering }?.clause
+            if (workClause?.empty == true) return NetworkResult.Success(LogbookPage(page, false))
+            val standaloneIds = standaloneProjects?.currentIds().orEmpty()
+            val combined = StandaloneProjectsRules.combineLogbookClauses(workClause?.clause, standaloneIds)
+            val loaded = refresher.loadCompletedPage(page, LOGBOOK_PAGE_SIZE, completedSince, combined)
             NetworkResult.Success(LogbookPage(page, loaded.hasMore))
         } catch (e: CancellationException) {
             throw e
@@ -1492,9 +1553,12 @@ class TaskRepositoryImpl(
         }
     }
 
-    override suspend fun loadProjectDonePage(projectId: Long, page: Int, pageSize: Int): NetworkResult<ProjectDonePage> {
+    override suspend fun loadProjectDonePage(projectId: Long, page: Int, pageSize: Int): NetworkResult<ProjectDonePage> =
+        loadProjectsDonePage(setOf(projectId), page, pageSize)
+
+    override suspend fun loadProjectsDonePage(projectIds: Set<Long>, page: Int, pageSize: Int): NetworkResult<ProjectDonePage> {
         return try {
-            val clause = projectDoneClause(projectId, workMode?.currentState()?.takeIf { it.filtering }?.clause)
+            val clause = projectsDoneClause(projectIds, workMode?.currentState()?.takeIf { it.filtering }?.clause)
                 ?: return NetworkResult.Success(ProjectDonePage(page, total = 0, hasMore = false))
             // A narrowed listing: the refresher reconciles nothing cached from it.
             val loaded = refresher.loadCompletedPage(page, pageSize, completedSince = null, extraClause = clause)
@@ -1502,9 +1566,36 @@ class TaskRepositoryImpl(
         } catch (e: CancellationException) {
             throw e
         } catch (e: Exception) {
-            Logger.e(TAG, "loadProjectDonePage($projectId, $page) FAILED: ${e.message}", e)
+            Logger.e(TAG, "loadProjectsDonePage($projectIds, $page) FAILED: ${e.message}", e)
             refreshFailure(e, "Failed to load completed tasks")
         }
+    }
+
+    override suspend fun reopenProjectDoneTasks(projectIds: Set<Long>, showAll: Boolean): NetworkResult<Int> {
+        if (projectIds.isEmpty()) return NetworkResult.Success(0)
+        // Best-effort refresh so older completed tasks not yet cached in Room are included when online.
+        var page = 1
+        while (page <= 10) {
+            val loaded = loadProjectsDonePage(projectIds, page, 100)
+            if (loaded !is NetworkResult.Success || !loaded.data.hasMore) break
+            page++
+        }
+        val state = if (showAll) WorkState.OFF else workMode?.currentState() ?: WorkState.OFF
+        val openIds = getAllOpenTasksFlat().first().mapTo(HashSet()) { it.id }
+        val targets = getProjectsDoneTasks(projectIds).first()
+            .filter { it.done && !HiddenTasks.isHidden(it.description) }
+            .withoutSubtasksOfOpenParents(openTaskIds = openIds)
+            .filter { state.passes(it) }
+        var reopened = 0
+        var lastError: NetworkResult.Error? = null
+        for (task in targets) {
+            when (val res = setDone(task.id, done = false)) {
+                is NetworkResult.Success -> reopened++
+                is NetworkResult.Error -> lastError = res
+                is NetworkResult.Loading -> Unit
+            }
+        }
+        return if (lastError != null && reopened == 0) lastError else NetworkResult.Success(reopened)
     }
 
     private fun refreshFailure(e: Exception, fallback: String): NetworkResult.Error {

@@ -18,6 +18,7 @@ import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.heightIn
+import androidx.compose.foundation.layout.imePadding
 import androidx.compose.foundation.layout.navigationBarsPadding
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
@@ -25,7 +26,9 @@ import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.layout.widthIn
 import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.LazyListScope
+import androidx.compose.foundation.lazy.LazyListState
 import androidx.compose.foundation.lazy.items
+import androidx.compose.foundation.lazy.rememberLazyListState
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.selection.selectable
 import androidx.compose.foundation.selection.toggleable
@@ -34,10 +37,12 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.outlined.Undo
+import androidx.compose.material.icons.outlined.ArrowDropDown
 import androidx.compose.material.icons.outlined.AutoAwesome
 import androidx.compose.material.icons.outlined.Close
 import androidx.compose.material3.Button
 import androidx.compose.material3.Checkbox
+import androidx.compose.material3.FilterChip
 import androidx.compose.material3.DropdownMenu
 import androidx.compose.material3.DropdownMenuItem
 import androidx.compose.material3.ExperimentalMaterial3Api
@@ -66,6 +71,7 @@ import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.alpha
 import androidx.compose.ui.draw.clip
+import androidx.compose.ui.focus.onFocusChanged
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.semantics.LiveRegionMode
@@ -117,7 +123,6 @@ import com.rendyhd.vicu.resources.plan_day_exit
 import com.rendyhd.vicu.resources.plan_day_first_free
 import com.rendyhd.vicu.resources.plan_day_free_hours
 import com.rendyhd.vicu.resources.plan_day_free_hours_now
-import com.rendyhd.vicu.resources.plan_day_from_project
 import com.rendyhd.vicu.resources.plan_day_give_time
 import com.rendyhd.vicu.resources.plan_day_give_time_desc
 import com.rendyhd.vicu.resources.plan_day_inbox
@@ -136,12 +141,21 @@ import com.rendyhd.vicu.resources.plan_day_no_time_desc
 import com.rendyhd.vicu.resources.plan_day_no_time_today
 import com.rendyhd.vicu.resources.plan_day_no_time_tomorrow
 import com.rendyhd.vicu.resources.plan_day_none
+import com.rendyhd.vicu.resources.plan_day_added
+import com.rendyhd.vicu.resources.plan_day_add_more
+import com.rendyhd.vicu.resources.plan_day_find
+import com.rendyhd.vicu.resources.plan_day_nothing_found
+import com.rendyhd.vicu.resources.plan_day_found
+import com.rendyhd.vicu.resources.plan_day_nothing_more
+import com.rendyhd.vicu.resources.plan_day_found_in
+import com.rendyhd.vicu.resources.plan_day_show_more
+import com.rendyhd.vicu.resources.plan_day_list_no_date
+import com.rendyhd.vicu.resources.plan_day_list_next_seven
+import com.rendyhd.vicu.resources.plan_day_list_project
 import com.rendyhd.vicu.resources.plan_day_nothing_left
-import com.rendyhd.vicu.resources.plan_day_nothing_open
 import com.rendyhd.vicu.resources.plan_day_nothing_yet
 import com.rendyhd.vicu.resources.plan_day_nudge
 import com.rendyhd.vicu.resources.plan_day_over
-import com.rendyhd.vicu.resources.plan_day_pick_one
 import com.rendyhd.vicu.resources.plan_day_planned_today
 import com.rendyhd.vicu.resources.plan_day_planned_tomorrow
 import com.rendyhd.vicu.resources.plan_day_earlier
@@ -212,6 +226,9 @@ fun PlanMyDayScreen(
     }
 
     Scaffold(
+        // Without "imePadding", the keyboard would cover the "Add more" section and the buttons
+        // at the bottom of the screen.
+        modifier = Modifier.imePadding(),
         topBar = {
             TopAppBar(
                 title = { Text(stringResource(Res.string.plan_day_title), maxLines = 1, overflow = TextOverflow.Ellipsis) },
@@ -572,7 +589,9 @@ private fun ChooseStep(state: PlanMyDayUiState, viewModel: PlanMyDayViewModel) {
     val today = state.today ?: return
     val name = sessionDayName(day, today)
     val suggestedIds = state.suggestedAdds.mapTo(HashSet()) { it.first.id }
+    val listState = rememberLazyListState()
     LazyColumn(
+        state = listState,
         modifier = Modifier.fillMaxSize(),
         contentPadding = androidx.compose.foundation.layout.PaddingValues(horizontal = 12.dp, vertical = 8.dp),
     ) {
@@ -610,18 +629,153 @@ private fun ChooseStep(state: PlanMyDayUiState, viewModel: PlanMyDayViewModel) {
             candidates("coming", comingUp, state, viewModel)
         }
 
-        item(key = "project-picker") { ProjectPicker(state, viewModel::setProject) }
-        if (state.projectId != null && state.fromProject.isEmpty()) {
-            item(key = "project-empty") {
-                Text(
-                    text = stringResource(Res.string.plan_day_nothing_open),
-                    style = MaterialTheme.typography.bodySmall,
-                    color = colors.onSurfaceVariant,
-                    modifier = Modifier.padding(start = 4.dp),
-                )
+        if (state.added.isNotEmpty()) {
+            item(key = "added-heading") { GroupHeading(stringResource(Res.string.plan_day_added)) }
+            candidates("added", state.added, state, viewModel)
+        }
+
+        addMore(state, viewModel, name, listState)
+    }
+}
+
+/** Add more (contract 14.10): a list to pick, or tasks found by title, ten at a time. */
+private fun LazyListScope.addMore(
+    state: PlanMyDayUiState,
+    viewModel: PlanMyDayViewModel,
+    dayName: String,
+    listState: LazyListState,
+) {
+    val finding = state.find.isNotBlank()
+    item(key = "add-more-heading") { GroupHeading(stringResource(Res.string.plan_day_add_more)) }
+    item(key = "add-more-find") {
+        // When the search field gets focus, scroll the "Add more" section to the top of the list.
+        // Without this, the keyboard would push only the field up and the results below it
+        // would be hidden.
+        var focused by remember { mutableStateOf(false) }
+        LaunchedEffect(focused) {
+            if (!focused) return@LaunchedEffect
+            // The heading is the item just above the field.
+            val fieldItem = listState.layoutInfo.visibleItemsInfo.firstOrNull { it.key == "add-more-find" }
+            if (fieldItem != null) listState.scrollToItem(fieldItem.index - 1)
+        }
+        DrawerField(
+            value = state.find,
+            onValueChange = viewModel::setFind,
+            placeholder = stringResource(Res.string.plan_day_find),
+            modifier = Modifier.padding(top = 4.dp).onFocusChanged { focused = it.isFocused },
+            onClear = if (finding) ({ viewModel.setFind("") }) else null,
+        )
+    }
+    if (!finding) {
+        item(key = "add-more-lists") { AddFromChips(state, viewModel::setAddFrom) }
+    } else {
+        item(key = "add-more-found") {
+            val count = state.addMore.size + state.addMoreLeft
+            Text(
+                text = if (count == 0) {
+                    stringResource(Res.string.plan_day_nothing_found)
+                } else {
+                    pluralStringResource(Res.plurals.plan_day_found, count, count)
+                },
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, top = 8.dp, bottom = 4.dp).semantics { liveRegion = LiveRegionMode.Polite },
+            )
+        }
+    }
+    if (!finding && state.addFrom != null && state.addMore.isEmpty()) {
+        item(key = "add-more-empty") {
+            Text(
+                text = stringResource(Res.string.plan_day_nothing_more),
+                style = MaterialTheme.typography.bodySmall,
+                color = MaterialTheme.colorScheme.onSurfaceVariant,
+                modifier = Modifier.padding(start = 4.dp, top = 4.dp),
+            )
+        }
+    }
+    items(state.addMore, key = { "more-${it.id}" }) { task ->
+        val group = state.addMoreIn[task.id]
+        val note = when (group) {
+            ChooseGroup.ON_DAY -> stringResource(Res.string.plan_day_found_in, dayName)
+            ChooseGroup.INBOX -> stringResource(Res.string.plan_day_found_in, stringResource(Res.string.plan_day_inbox))
+            ChooseGroup.COMING_UP -> stringResource(Res.string.plan_day_found_in, stringResource(Res.string.plan_day_coming_up))
+            null -> null
+        }
+        CandidateRow(task, state, viewModel, note = note)
+    }
+    if (state.addMoreLeft > 0) {
+        item(key = "add-more-show") {
+            val next = minOf(PlanDay.ADD_MORE_PAGE, state.addMoreLeft)
+            TextButton(onClick = viewModel::showMore, modifier = Modifier.heightIn(min = 48.dp)) {
+                Text(pluralStringResource(Res.plurals.plan_day_show_more, state.addMoreLeft, next, state.addMoreLeft))
             }
         }
-        candidates("project", state.fromProject, state, viewModel)
+    }
+}
+
+/** Add more's lists: No date, Next 7 days and a project. A second tap on the picked one puts it away. */
+@OptIn(ExperimentalLayoutApi::class)
+@Composable
+private fun AddFromChips(state: PlanMyDayUiState, onPick: (AddFrom?) -> Unit) {
+    var open by remember { mutableStateOf(false) }
+    val from = state.addFrom
+    FlowRow(
+        modifier = Modifier.fillMaxWidth().padding(top = 4.dp),
+        horizontalArrangement = Arrangement.spacedBy(8.dp),
+    ) {
+        FilterChip(
+            selected = from == AddFrom.NoDate,
+            onClick = { onPick(AddFrom.NoDate) },
+            label = { Text(stringResource(Res.string.plan_day_list_no_date)) },
+        )
+        FilterChip(
+            selected = from == AddFrom.NextSeven,
+            onClick = { onPick(AddFrom.NextSeven) },
+            label = { Text(stringResource(Res.string.plan_day_list_next_seven)) },
+        )
+        Box {
+            val project = (from as? AddFrom.Project)?.let { state.projects[it.id] }
+            FilterChip(
+                selected = project != null,
+                onClick = { open = true },
+                label = {
+                    Text(
+                        text = project?.title ?: stringResource(Res.string.plan_day_list_project),
+                        maxLines = 1,
+                        overflow = TextOverflow.Ellipsis,
+                        modifier = Modifier.widthIn(max = 180.dp),
+                    )
+                },
+                trailingIcon = { Icon(Icons.Outlined.ArrowDropDown, contentDescription = null, modifier = Modifier.size(18.dp)) },
+            )
+            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
+                if (project != null) {
+                    DropdownMenuItem(
+                        text = { Text(stringResource(Res.string.plan_day_none)) },
+                        onClick = {
+                            onPick(null)
+                            open = false
+                        },
+                    )
+                }
+                state.projectRows.forEach { row ->
+                    DropdownMenuItem(
+                        text = {
+                            Text(
+                                text = row.project.title,
+                                maxLines = 1,
+                                overflow = TextOverflow.Ellipsis,
+                                modifier = Modifier.padding(start = 12.dp * row.depth),
+                            )
+                        },
+                        onClick = {
+                            if (row.project.id != project?.id) onPick(AddFrom.Project(row.project.id))
+                            open = false
+                        },
+                    )
+                }
+            }
+        }
     }
 }
 
@@ -649,6 +803,8 @@ private fun CandidateRow(
     viewModel: PlanMyDayViewModel,
     suggested: Boolean = false,
     reason: String? = null,
+    /** Where a found task already is, in Add more. */
+    note: String? = null,
 ) {
     val colors = MaterialTheme.colorScheme
     val ticked = task.id in state.ticked
@@ -676,6 +832,7 @@ private fun CandidateRow(
                 overflow = TextOverflow.Ellipsis,
             )
             TaskMeta(task, state)
+            if (note != null) Text(note, style = MaterialTheme.typography.bodySmall, color = colors.onSurfaceVariant)
             if (!reason.isNullOrEmpty()) WhyLine(reason)
         }
         if (!placed) LengthChip(task, state, viewModel::cycleLength)
@@ -797,57 +954,6 @@ private fun Meter(state: PlanMyDayUiState, viewModel: PlanMyDayViewModel) {
                     else -> Spacer(Modifier.weight(1f))
                 }
                 if (!state.asking) TextButton(onClick = viewModel::askAgain) { Text(stringResource(Res.string.plan_day_ask_again)) }
-            }
-        }
-    }
-}
-
-/** From a project: every project with its subprojects; the Inbox is a group of its own. */
-@Composable
-private fun ProjectPicker(state: PlanMyDayUiState, onPick: (Long?) -> Unit) {
-    var open by remember { mutableStateOf(false) }
-    Row(
-        modifier = Modifier.fillMaxWidth().padding(start = 4.dp, top = 12.dp),
-        verticalAlignment = Alignment.CenterVertically,
-    ) {
-        Text(
-            text = stringResource(Res.string.plan_day_from_project),
-            style = MaterialTheme.typography.labelMedium,
-            fontWeight = FontWeight.SemiBold,
-            color = MaterialTheme.colorScheme.onSurfaceVariant,
-            modifier = Modifier.weight(1f),
-        )
-        Box {
-            val current = state.projectId?.let { state.projects[it]?.title }
-            OutlinedButton(onClick = { open = true }, modifier = Modifier.heightIn(min = 48.dp).widthIn(max = 200.dp)) {
-                Text(current ?: stringResource(Res.string.plan_day_pick_one), maxLines = 1, overflow = TextOverflow.Ellipsis)
-            }
-            DropdownMenu(expanded = open, onDismissRequest = { open = false }) {
-                if (current != null) {
-                    DropdownMenuItem(
-                        text = { Text(stringResource(Res.string.plan_day_none)) },
-                        onClick = {
-                            onPick(null)
-                            open = false
-                        },
-                    )
-                }
-                state.projectRows.forEach { row ->
-                    DropdownMenuItem(
-                        text = {
-                            Text(
-                                text = row.project.title,
-                                maxLines = 1,
-                                overflow = TextOverflow.Ellipsis,
-                                modifier = Modifier.padding(start = 12.dp * row.depth),
-                            )
-                        },
-                        onClick = {
-                            onPick(row.project.id)
-                            open = false
-                        },
-                    )
-                }
             }
         }
     }

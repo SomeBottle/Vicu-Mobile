@@ -32,6 +32,8 @@ import androidx.compose.material.icons.outlined.ExpandMore
 import androidx.compose.material.icons.outlined.FilterList
 import androidx.compose.material.icons.outlined.Folder
 import androidx.compose.material.icons.outlined.Settings
+import androidx.compose.material.icons.outlined.VisibilityOff
+import com.rendyhd.vicu.resources.project_standalone_badge
 import androidx.compose.material3.HorizontalDivider
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -55,6 +57,7 @@ import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.hapticfeedback.HapticFeedbackType
 import androidx.compose.ui.platform.LocalHapticFeedback
+import androidx.compose.material3.Badge
 import androidx.compose.ui.semantics.Role
 import androidx.compose.ui.semantics.contentDescription
 import androidx.compose.ui.semantics.semantics
@@ -111,6 +114,7 @@ import com.rendyhd.vicu.resources.nav_people
 import com.rendyhd.vicu.resources.nav_projects
 import com.rendyhd.vicu.resources.nav_projects_new
 import com.rendyhd.vicu.resources.nav_settings
+import com.rendyhd.vicu.resources.about_tab_new_version
 import com.rendyhd.vicu.resources.nav_waiting_on
 import com.rendyhd.vicu.resources.section_collapse
 import com.rendyhd.vicu.resources.section_expand
@@ -171,6 +175,8 @@ fun DrawerContent(
     /** Work and Personal (contract 22): the control at the top shows only while the feature is on. */
     workSettings: WorkSettings = WorkSettings(),
     onWorkMode: (WorkMode) -> Unit = {},
+    /** A newer version waits (Settings, About): a dot on the Settings entry. */
+    settingsDot: Boolean = false,
 ) {
     val haptic = LocalHapticFeedback.current
     val listState = rememberLazyListState()
@@ -213,8 +219,12 @@ fun DrawerContent(
                 moveItem(liveLists ?: state.customLists, source.id, target.id) { it.id }
                     ?.also { liveLists = it } != null
             DrawerGroup.LABEL ->
-                moveItem(liveLabels ?: state.labels, source.id, target.id) { it.id.toString() }
-                    ?.also { liveLabels = it } != null
+                if (state.canReorderLabels) {
+                    moveItem(liveLabels ?: state.labels, source.id, target.id) { it.id.toString() }
+                        ?.also { liveLabels = it } != null
+                } else {
+                    false
+                }
         }
         if (moved) haptic.performHapticFeedback(HapticFeedbackType.SegmentFrequentTick) // a reorder step (design-system-v1, haptics)
     }
@@ -309,6 +319,7 @@ fun DrawerContent(
                                             progress = projectProgress[projectId],
                                             openCount = projectOpenCounts[projectId],
                                             countColumn = projectOpenCounts.isNotEmpty(),
+                                            isStandalone = projectId in state.standaloneProjectIds,
                                             selected = currentRoute == "ProjectRoute/$projectId",
                                             onClick = clickGuard.guarded { onNavigate(ProjectRoute(projectId)) },
                                             onToggleCollapsed = clickGuard.guarded { onToggleProjectCollapsed(projectId) },
@@ -346,6 +357,7 @@ fun DrawerContent(
                                     liveLists = null
                                 },
                             ) { clickGuard ->
+                                val listColor = parseHexColor(list.color)
                                 NavigationDrawerItem(
                                     label = { Text(list.name, maxLines = 1, overflow = TextOverflow.Ellipsis) },
                                     // None leaves the icon's room to the name (a null slot has no gap either).
@@ -354,7 +366,7 @@ fun DrawerContent(
                                             Icon(
                                                 vector,
                                                 contentDescription = null,
-                                                tint = MaterialTheme.colorScheme.onSurfaceVariant,
+                                                tint = listColor ?: MaterialTheme.colorScheme.onSurfaceVariant,
                                             )
                                         }
                                     },
@@ -409,37 +421,35 @@ fun DrawerContent(
                             key = { drawerKey(DrawerGroup.LABEL, it.id) },
                             contentType = { "label" },
                         ) { label ->
-                            LongPressReorderableRow(
-                                reorderState = reorderState,
-                                key = drawerKey(DrawerGroup.LABEL, label.id),
-                                onDragStopped = {
-                                    liveLabels?.let { onReorderLabel(label.id, it.map { moved -> moved.id }) }
-                                    liveLabels = null
-                                },
-                            ) { clickGuard ->
-                                NavigationDrawerItem(
-                                    label = { Text(label.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
-                                    icon = {
-                                        Box(
-                                            modifier = Modifier
-                                                .size(12.dp)
-                                                .clip(CircleShape)
-                                                .background(
-                                                    parseHexColor(label.hexColor)
-                                                        ?: MaterialTheme.colorScheme.onSurfaceVariant,
-                                                ),
-                                        )
+                            if (state.canReorderLabels) {
+                                LongPressReorderableRow(
+                                    reorderState = reorderState,
+                                    key = drawerKey(DrawerGroup.LABEL, label.id),
+                                    onDragStopped = {
+                                        liveLabels?.let { onReorderLabel(label.id, it.map { moved -> moved.id }) }
+                                        liveLabels = null
                                     },
+                                ) { clickGuard ->
+                                    DrawerLabelItem(
+                                        label = label,
+                                        selected = currentRoute == "TagRoute/${label.id}",
+                                        onClick = clickGuard.guarded { onNavigate(TagRoute(label.id)) },
+                                        modifier = Modifier
+                                            .padding(NavigationDrawerItemDefaults.ItemPadding)
+                                            .moveCustomActions(
+                                                onMoveUp = moveIdBy(labelIds, label.id, -1)
+                                                    ?.let { order -> { onReorderLabel(label.id, order) } },
+                                                onMoveDown = moveIdBy(labelIds, label.id, 1)
+                                                    ?.let { order -> { onReorderLabel(label.id, order) } },
+                                            ),
+                                    )
+                                }
+                            } else {
+                                DrawerLabelItem(
+                                    label = label,
                                     selected = currentRoute == "TagRoute/${label.id}",
-                                    onClick = clickGuard.guarded { onNavigate(TagRoute(label.id)) },
-                                    modifier = Modifier
-                                        .padding(NavigationDrawerItemDefaults.ItemPadding)
-                                        .moveCustomActions(
-                                            onMoveUp = moveIdBy(labelIds, label.id, -1)
-                                                ?.let { order -> { onReorderLabel(label.id, order) } },
-                                            onMoveDown = moveIdBy(labelIds, label.id, 1)
-                                                ?.let { order -> { onReorderLabel(label.id, order) } },
-                                        ),
+                                    onClick = { onNavigate(TagRoute(label.id)) },
+                                    modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                                 )
                             }
                         }
@@ -502,6 +512,14 @@ fun DrawerContent(
                         },
                         selected = currentRoute == "SettingsRoute",
                         onClick = { onNavigate(SettingsRoute) },
+                        badge = if (settingsDot) {
+                            {
+                                val newVersion = stringResource(Res.string.about_tab_new_version)
+                                Badge(Modifier.semantics { contentDescription = newVersion })
+                            }
+                        } else {
+                            null
+                        },
                         modifier = Modifier.padding(NavigationDrawerItemDefaults.ItemPadding),
                     )
                 }
@@ -574,6 +592,33 @@ internal fun LazyItemScope.LongPressReorderableRow(
     }
 }
 
+/** A label row in the drawer: its colour dot and title. */
+@Composable
+private fun DrawerLabelItem(
+    label: Label,
+    selected: Boolean,
+    onClick: () -> Unit,
+    modifier: Modifier = Modifier,
+) {
+    NavigationDrawerItem(
+        label = { Text(label.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        icon = {
+            Box(
+                modifier = Modifier
+                    .size(12.dp)
+                    .clip(CircleShape)
+                    .background(
+                        parseHexColor(label.hexColor)
+                            ?: MaterialTheme.colorScheme.onSurfaceVariant,
+                    ),
+            )
+        },
+        selected = selected,
+        onClick = onClick,
+        modifier = modifier,
+    )
+}
+
 /** A project of the tree: indented by its depth, with a button to open or close what is below it. */
 @Composable
 private fun ProjectItem(
@@ -581,6 +626,7 @@ private fun ProjectItem(
     progress: ProjectProgress?,
     openCount: Int?,
     countColumn: Boolean,
+    isStandalone: Boolean = false,
     selected: Boolean,
     onClick: () -> Unit,
     onToggleCollapsed: () -> Unit,
@@ -633,7 +679,25 @@ private fun ProjectItem(
         null
     }
     NavigationDrawerItem(
-        label = { Text(project.title, maxLines = 1, overflow = TextOverflow.Ellipsis) },
+        label = {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Text(
+                    project.title,
+                    maxLines = 1,
+                    overflow = TextOverflow.Ellipsis,
+                    modifier = Modifier.weight(1f, fill = false),
+                )
+                if (isStandalone) {
+                    Spacer(Modifier.width(6.dp))
+                    Icon(
+                        Icons.Outlined.VisibilityOff,
+                        contentDescription = stringResource(Res.string.project_standalone_badge),
+                        tint = MaterialTheme.colorScheme.onSurfaceVariant.copy(alpha = 0.7f),
+                        modifier = Modifier.size(14.dp),
+                    )
+                }
+            }
+        },
         // A project without an icon starts its name where the folder would be (cross-app semantics 11.3).
         icon = if (project.showIcon) {
             {

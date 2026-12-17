@@ -1,5 +1,7 @@
 package com.rendyhd.vicu.ui
 
+import com.rendyhd.vicu.data.repository.AppUpdates
+import com.rendyhd.vicu.ui.screens.settings.UpdateNotice
 import com.rendyhd.vicu.data.repository.WhenChoicesPreferences
 import com.rendyhd.vicu.i18n.load
 import com.rendyhd.vicu.ui.components.shared.LocalWhenChoices
@@ -8,7 +10,6 @@ import com.rendyhd.vicu.ui.components.category.LocalProjectCategories
 import com.rendyhd.vicu.ui.components.shared.VicuSnackbar
 import com.rendyhd.vicu.ui.components.shared.snackbarColors
 import com.rendyhd.vicu.util.Logger
-import androidx.compose.animation.core.animateFloatAsState
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.PaddingValues
@@ -25,11 +26,8 @@ import androidx.compose.foundation.layout.windowInsetsPadding
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.DrawerValue
 import androidx.compose.material3.Icon
-import androidx.compose.material3.LocalContentColor
 import androidx.compose.material3.ModalNavigationDrawer
 import androidx.compose.material3.MaterialTheme
-import androidx.compose.material3.NavigationBar
-import androidx.compose.material3.NavigationBarItem
 import androidx.compose.material3.Scaffold
 import androidx.compose.material3.ButtonDefaults
 import androidx.compose.material3.Snackbar
@@ -59,11 +57,9 @@ import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
-import androidx.compose.ui.draw.scale
 import androidx.compose.ui.graphics.Color
 import androidx.compose.ui.graphics.vector.ImageVector
 import androidx.compose.ui.layout.onSizeChanged
-import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.platform.LocalAccessibilityManager
 import androidx.compose.ui.platform.LocalDensity
 import androidx.compose.ui.unit.dp
@@ -128,6 +124,7 @@ import com.rendyhd.vicu.ui.navigation.AskRoute
 import com.rendyhd.vicu.ui.navigation.AppNavHost
 import com.rendyhd.vicu.ui.navigation.CustomListRoute
 import com.rendyhd.vicu.ui.navigation.DrawerContent
+import com.rendyhd.vicu.ui.navigation.AppBottomBar
 import com.rendyhd.vicu.ui.navigation.DrawerViewModel
 import com.rendyhd.vicu.ui.navigation.EdgeDrawer
 import com.rendyhd.vicu.ui.navigation.LocalEdgeDrawer
@@ -215,6 +212,8 @@ import com.rendyhd.vicu.resources.app_task_gone_schedule
 import com.rendyhd.vicu.resources.common_open
 import com.rendyhd.vicu.resources.nav_anytime
 import com.rendyhd.vicu.resources.nav_inbox
+import com.rendyhd.vicu.resources.bottom_bar_got_it
+import com.rendyhd.vicu.resources.bottom_bar_swipe_hint
 import com.rendyhd.vicu.resources.nav_plan
 import com.rendyhd.vicu.resources.nav_today
 import com.rendyhd.vicu.resources.nav_upcoming
@@ -304,11 +303,13 @@ internal fun resolveBottomBarItems(
     inboxProjectId: Long,
     smartListColors: Boolean = true,
     plannerEnabled: Boolean = false,
+    withInbox: Boolean = true,
 ): List<BottomNavItem> {
     fun identity(of: SmartListIdentity) = of.takeIf { smartListColors }
-    val items = mutableListOf(
-        BottomNavItem(UiText.Res(Res.string.nav_inbox), SmartListIdentity.INBOX.icon, InboxRoute, "InboxRoute", identity = identity(SmartListIdentity.INBOX)),
-    )
+    val items = mutableListOf<BottomNavItem>()
+    if (withInbox) {
+        items += BottomNavItem(UiText.Res(Res.string.nav_inbox), SmartListIdentity.INBOX.icon, InboxRoute, "InboxRoute", identity = identity(SmartListIdentity.INBOX))
+    }
     for (slot in slots) {
         val item = when (slot.type) {
             BottomBarSlotType.TODAY -> BottomNavItem(
@@ -371,6 +372,9 @@ fun VicuApp(
     onSharedContentConsumed: () -> Unit = {},
     startDictation: kotlinx.coroutines.flow.StateFlow<Boolean>? = null,
     onStartDictationConsumed: () -> Unit = {},
+    /** The assistant button set to Talk to Ask (Android): Ask opens with the microphone on. */
+    startTalk: kotlinx.coroutines.flow.StateFlow<Boolean>? = null,
+    onStartTalkConsumed: () -> Unit = {},
 ) {
     val navController = rememberNavController()
     val navBackStackEntry by navController.currentBackStackEntryAsState()
@@ -509,6 +513,12 @@ fun VicuApp(
 
     val snackbarHostState = remember { SnackbarHostState() }
     val tempIds = koinInject<TempIdGenerator>()
+    // Settings, About: a newer version on GitHub, announced once and marked with dots until installed or skipped.
+    val appUpdates = koinInject<AppUpdates>()
+    val updatesState by appUpdates.state.collectAsStateWithLifecycle()
+    UpdateNotice(enabled = authState == AuthState.Authenticated) {
+        navController.navigateTopLevel(SettingsRoute)
+    }
     val accessibility = LocalAccessibilityManager.current
     LaunchedEffect(appMessages) {
         appMessages.messages.collectLatest { message ->
@@ -559,6 +569,8 @@ fun VicuApp(
             taskDetailViewModel.loadTask(taskDetailTaskId)
         }
     }
+
+    LaunchedEffect(showTaskDetailSheet) { taskDetailViewModel.editorOpen = showTaskDetailSheet }
 
     // Handle notification deep link → open TaskDetailSheet
     val initialTaskIdValue = initialTaskId?.collectAsStateWithLifecycle()?.value
@@ -810,6 +822,30 @@ fun VicuApp(
         }
     }
 
+    // The assistant button set to Talk to Ask: Ask with the microphone on, or the voice card while
+    // Ask is not set up.
+    val startTalkValue = startTalk?.collectAsStateWithLifecycle()?.value
+    LaunchedEffect(startTalkValue, authState, openAsk) {
+        if (startTalkValue != true) return@LaunchedEffect
+        if (authState == AuthState.Loading) return@LaunchedEffect
+        if (authState != AuthState.Authenticated) {
+            onStartTalkConsumed()
+            return@LaunchedEffect
+        }
+        // Read from the store: the collected settings start as the defaults until it has loaded.
+        val askReady = aiSettingsStore.settings.first().askReady
+        when {
+            !askReady -> fabController.sayTask(TaskDefaults(listName = "Inbox")) { onShowTaskEntry(null, null) }
+            // Ask is set up and its opener comes with the next composition.
+            openAsk == null -> return@LaunchedEffect
+            else -> {
+                askEntry.startTalking = true
+                openAsk(TaskDefaults(listName = "Inbox"))
+            }
+        }
+        onStartTalkConsumed()
+    }
+
     // The account's When choices (section 23), for every When picker.
     val whenChoices by koinInject<WhenChoicesPreferences>().choices.collectAsStateWithLifecycle(initialValue = WhenChoiceSet())
 
@@ -850,6 +886,37 @@ fun VicuApp(
             plannerEnabled = drawerUiState.plannerEnabled,
         )
     }
+    // The bar's second row while it is on: the same slots, without the Inbox, which stays put.
+    val secondRowNavItems = remember(
+        drawerUiState.bottomBarSecondRow,
+        drawerUiState.bottomBarSmartListColors,
+        drawerUiState.allProjects,
+        drawerUiState.customLists,
+        drawerUiState.inboxProjectId,
+        drawerUiState.plannerEnabled,
+    ) {
+        resolveBottomBarItems(
+            drawerUiState.bottomBarSecondRow,
+            drawerUiState.allProjects,
+            drawerUiState.customLists,
+            drawerUiState.inboxProjectId,
+            smartListColors = drawerUiState.bottomBarSmartListColors,
+            plannerEnabled = drawerUiState.plannerEnabled,
+            withInbox = false,
+        )
+    }
+    val bottomBarRow by drawerViewModel.bottomBarRow.collectAsStateWithLifecycle()
+    val bottomBarSwipeHintShown by drawerViewModel.bottomBarSwipeHintShown.collectAsStateWithLifecycle()
+    // The first time the bar has a second row, it says once how to reach it.
+    val hasSecondRow = secondRowNavItems.isNotEmpty()
+    var swipeHintPosted by remember { mutableStateOf(false) }
+    LaunchedEffect(showBottomBar, hasSecondRow, bottomBarSwipeHintShown) {
+        if (showBottomBar && hasSecondRow && bottomBarSwipeHintShown == false && !swipeHintPosted) {
+            swipeHintPosted = true
+            drawerViewModel.markBottomBarSwipeHintShown()
+            appMessages.post(UiText.Res(Res.string.bottom_bar_swipe_hint), UiText.Res(Res.string.bottom_bar_got_it)) {}
+        }
+    }
 
     // Sync state for offline banner
     val syncStateViewModel: SyncStateViewModel = koinViewModel()
@@ -863,8 +930,10 @@ fun VicuApp(
 
     // The drawer by a swipe from the left edge of a list screen (EdgeDrawer): through the system's
     // Back gesture where the edge is the system's, by a plain drag where it is not (three buttons).
-    val voiceHeld by fabController.holdToTalk.state.collectAsStateWithLifecycle()
-    val edgeAllowed = rememberUpdatedState(enableDrawerGestures && drawerState.isClosed && voiceHeld == null)
+    val voiceActive by remember(fabController) {
+        fabController.holdToTalk.state.map { it != null }.distinctUntilChanged()
+    }.collectAsStateWithLifecycle(initialValue = fabController.holdToTalk.isActive)
+    val edgeAllowed = rememberUpdatedState(enableDrawerGestures && drawerState.isClosed && !voiceActive)
     val edgeOpen = rememberUpdatedState(drawerState.isOpen)
     val edgeDrawer = remember(navController, drawerState) {
         EdgeDrawer(
@@ -889,6 +958,7 @@ fun VicuApp(
         drawerContent = {
             CompositionLocalProvider(*appLocals) {
                 DrawerContent(
+                    settingsDot = updatesState.showsDot,
                     workSettings = workSettings,
                     onWorkMode = drawerViewModel::setWorkMode,
                     showAsk = aiSettings.askReady,
@@ -941,48 +1011,15 @@ fun VicuApp(
             contentWindowInsets = WindowInsets(0),
             bottomBar = {
                 if (showBottomBar) {
-                    NavigationBar {
-                        bottomNavItems.forEach { item ->
-                            NavigationBarItem(
-                                icon = {
-                                    val iconSelected = currentRoute == item.routeName
-                                    val scale by animateFloatAsState(
-                                        targetValue = if (iconSelected) 1.15f else 1f,
-                                        label = "navIconScale", // i18n-ignore: an animation name
-                                    )
-                                    // contentDescription = null: the label Text already announces
-                                    // the destination, so this avoids a double TalkBack announcement.
-                                    Icon(
-                                        item.icon,
-                                        contentDescription = null,
-                                        modifier = Modifier.scale(scale),
-                                        // A smart list's icon is drawn in its identity colour (design-system-v1,
-                                        // section 8), a project or list slot in the colour chosen for it.
-                                        tint = item.identity?.color(LocalVicuColors.current.identity)
-                                            ?: item.color
-                                            ?: LocalContentColor.current,
-                                    )
-                                },
-                                label = {
-                                    Text(
-                                        item.label.text(),
-                                        maxLines = 1,
-                                        overflow = TextOverflow.Ellipsis,
-                                    )
-                                },
-                                selected = currentRoute == item.routeName,
-                                onClick = {
-                                    // Ignore taps on the already-selected destination so we don't
-                                    // re-navigate onto the current screen. Inbox is the start
-                                    // destination and would otherwise be re-created (replaying its
-                                    // loading state) on every re-tap — see issue #6.
-                                    if (currentRoute != item.routeName) {
-                                        navController.navigateTopLevel(item.route)
-                                    }
-                                },
-                            )
-                        }
-                    }
+                    AppBottomBar(
+                        inbox = bottomNavItems.first(),
+                        firstRow = bottomNavItems.drop(1),
+                        secondRow = secondRowNavItems,
+                        currentRoute = currentRoute,
+                        savedRow = bottomBarRow,
+                        onRowShown = drawerViewModel::setBottomBarRow,
+                        onNavigate = { item -> navController.navigateTopLevel(item.route) },
+                    )
                 }
             },
         ) { innerPadding ->

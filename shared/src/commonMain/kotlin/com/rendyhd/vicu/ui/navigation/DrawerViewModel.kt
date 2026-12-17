@@ -4,8 +4,12 @@ import androidx.lifecycle.ViewModel
 import androidx.lifecycle.viewModelScope
 import com.rendyhd.vicu.auth.AuthManager
 import com.rendyhd.vicu.data.local.BottomBarPrefsStore
+import com.rendyhd.vicu.data.local.DrawerFoldPrefsStore
 import com.rendyhd.vicu.data.local.DrawerView
 import com.rendyhd.vicu.data.local.LabelOrderPrefsStore
+import com.rendyhd.vicu.data.repository.LabelOrderPreferences
+import com.rendyhd.vicu.domain.model.LabelOrder
+import com.rendyhd.vicu.domain.model.LabelOrderSettings
 import com.rendyhd.vicu.data.local.ReviewPrefs
 import com.rendyhd.vicu.data.local.ReviewPrefsStore
 import com.rendyhd.vicu.data.local.RoutinePrefsStore
@@ -13,6 +17,8 @@ import com.rendyhd.vicu.data.repository.WorkModeSource
 import com.rendyhd.vicu.data.repository.WorkSettings
 import com.rendyhd.vicu.data.repository.WorkState
 import com.rendyhd.vicu.data.repository.stateOrOff
+import com.rendyhd.vicu.data.repository.StandaloneProjectsSource
+import com.rendyhd.vicu.data.repository.idsOrEmpty
 import com.rendyhd.vicu.util.WorkMode
 import com.rendyhd.vicu.util.WorkProject
 import com.rendyhd.vicu.util.WorkScopeRules
@@ -93,11 +99,15 @@ data class DrawerUiState(
     /** Every active project, the Inbox included: the tree leaves it out, the project pickers need it. */
     val allProjects: List<Project> = emptyList(),
     val labels: List<Label> = emptyList(),
+    /** Whether labels can be dragged / moved in the drawer (Manual sort only, section 26.3). */
+    val canReorderLabels: Boolean = false,
     val customLists: List<CustomList> = emptyList(),
     val projectsExpanded: Boolean = true,
     val listsExpanded: Boolean = true,
     val tagsExpanded: Boolean = true,
     val bottomBarSlots: List<BottomBarSlot> = BottomBarSlot.DEFAULT_SLOTS,
+    /** The bar's second row while it is on (Settings, General, Bottom Bar), else empty. */
+    val bottomBarSecondRow: List<BottomBarSlot> = emptyList(),
     /** Whether the bottom bar draws the smart list icons in their identity colours (Settings). */
     val bottomBarSmartListColors: Boolean = true,
     val inboxProjectId: Long = 0L,
@@ -115,11 +125,14 @@ data class DrawerUiState(
     /** Pro's layers on this device (contract 21.1): Flagged with availability, Waiting on and People with promises. */
     val proAvailability: Boolean = false,
     val proPromises: Boolean = false,
+    /** Standalone list project ids (contract 25.3): shown with a muted eye-off indicator in the drawer. */
+    val standaloneProjectIds: Set<Long> = emptySet(),
 ) {
     /** What the drawer draws, in the user's order: the views it lists, and the projects, lists and labels ([DrawerLayout]). */
     fun entries(askReady: Boolean): List<DrawerEntry> = DrawerLayout.shown(
         drawerOrder,
-        drawerViewOffers(bottomBarSlots, routinesEnabled, reviewEnabled, askReady, plannerEnabled, proAvailability, proPromises),
+        // A view in either row of the bar is one the bar holds.
+        drawerViewOffers(bottomBarSlots + bottomBarSecondRow, routinesEnabled, reviewEnabled, askReady, plannerEnabled, proAvailability, proPromises),
         hiddenViews,
         barViews,
     )
@@ -175,6 +188,12 @@ class DrawerViewModel(
     private val projectActions: ProjectActions,
     /** Work and Personal (contract 22): the project list follows the mode and the switch sits at the top; none in tests. */
     private val workModeSource: WorkModeSource? = null,
+    /** Standalone lists (contract 25): muted eye-off mark in drawer and excluded from Review badge; none in tests. */
+    private val standaloneProjects: StandaloneProjectsSource? = null,
+    /** Synced label sort order (contract 26); null falls back to legacy [labelOrderPrefsStore] in tests. */
+    private val labelOrderPreferences: LabelOrderPreferences? = null,
+    /** What is folded in the drawer, remembered on this device; none in tests, where it lasts as long as the view model. */
+    private val drawerFolds: DrawerFoldPrefsStore? = null,
 ) : ViewModel() {
 
     /** The device's Work and Personal switches: the control shows only while the feature is on. */
@@ -187,6 +206,22 @@ class DrawerViewModel(
 
     fun setWorkMode(mode: WorkMode) {
         viewModelScope.launch { workModeSource?.setMode(mode) }
+    }
+
+    /** The bottom bar's row on show (0 or 1); null until it is read, so the bar does not jump at start. */
+    val bottomBarRow: StateFlow<Int?> = bottomBarPrefsStore.shownRow
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun setBottomBarRow(row: Int) {
+        viewModelScope.launch { bottomBarPrefsStore.setShownRow(row) }
+    }
+
+    /** Whether "Swipe the bar for your second row" was shown on this device; null until it is read. */
+    val bottomBarSwipeHintShown: StateFlow<Boolean?> = bottomBarPrefsStore.swipeHintShown
+        .stateIn(viewModelScope, SharingStarted.Eagerly, null)
+
+    fun markBottomBarSwipeHintShown() {
+        viewModelScope.launch { bottomBarPrefsStore.markSwipeHintShown() }
     }
 
     /** Exposed for the app-root CompositionLocal that positions the FAB. */
@@ -219,17 +254,51 @@ class DrawerViewModel(
         .map { it.showProjectProgress }
         .distinctUntilChanged()
 
-    private val _sectionsExpanded = MutableStateFlow(DrawerSectionsExpanded())
+    /**
+     * What is folded: what [drawerFolds] holds, with a change just made shown ahead of its save.
+     * Null until the store is read, so the drawer never starts open and then folds.
+     */
+    private val _sectionsExpanded = MutableStateFlow(if (drawerFolds == null) DrawerSectionsExpanded() else null)
+
+    init {
+        // The store is followed, not only read once: a sign-out clears the folded projects in it.
+        drawerFolds?.let { store ->
+            viewModelScope.launch { store.folds.collect { _sectionsExpanded.value = it } }
+        }
+    }
+
+    /** Folds or opens something now and saves it for the next start. */
+    private fun changeFolds(change: (DrawerSectionsExpanded) -> DrawerSectionsExpanded) {
+        _sectionsExpanded.update { it?.let(change) }
+        viewModelScope.launch { drawerFolds?.update(change) }
+    }
 
     private val sources: Flow<DrawerSources> = combine(
-        combine(projectRepository.getAll(), projectActions.categories, workModeSource.stateOrOff()) { projects, categories, work -> Triple(projects, categories, work) },
+        combine(
+            projectRepository.getAll(),
+            projectActions.categories,
+            workModeSource.stateOrOff(),
+            standaloneProjects.idsOrEmpty(),
+        ) { projects, categories, work, standalone -> ProjectAndModes(projects, categories, work, standalone) },
         labelRepository.getAll(),
         customListRepository.lists,
-        _sectionsExpanded,
+        _sectionsExpanded.filterNotNull(),
         authManager.inboxProjectId,
-    ) { (projects, categories, work), labels, customLists, expanded, inboxId ->
-        DrawerSources(projects, labels, customLists, expanded, inboxId, categories, work)
+    ) { (projects, categories, work, standalone), labels, customLists, expanded, inboxId ->
+        DrawerSources(projects, labels, customLists, expanded, inboxId, categories, work, standalone)
     }
+
+    private data class ProjectAndModes(
+        val projects: List<Project>,
+        val categories: ProjectCategoryState,
+        val work: WorkState,
+        val standaloneIds: Set<Long>,
+    )
+
+    private val labelOrderSettings: Flow<LabelOrderSettings> =
+        labelOrderPreferences?.settings ?: labelOrderPrefsStore.getOrder().map { ids ->
+            if (ids.isEmpty()) LabelOrderSettings() else LabelOrderSettings(LabelOrder.MANUAL, ids)
+        }
 
     /**
      * What the repositories and the preferences hold. Built on the default dispatcher: the project
@@ -252,13 +321,14 @@ class DrawerViewModel(
             }.distinctUntilChanged(),
         ) { bottomBar, drawerPrefs -> bottomBar to drawerPrefs },
         combine(reviewPrefsStore.getPrefs(), routinePrefsStore.enabled) { review, routines -> review to routines },
-        labelOrderPrefsStore.getOrder(),
+        labelOrderSettings,
         // A review that falls due at midnight must show up in the badge without a restart.
         dayClock.today,
     ) { sources, (bottomBar, drawerPrefs), (reviewPrefs, routinesEnabled), labelOrder, today ->
         buildDrawerState(
             sources, bottomBar.slots, reviewPrefs, labelOrder, today, routinesEnabled,
             bottomBarSmartListColors = bottomBar.smartListColors,
+            bottomBarSecondRow = bottomBar.shownSecondRow,
             hiddenViews = drawerPrefs.hiddenViews,
             barViews = drawerPrefs.barViews,
             drawerOrder = drawerPrefs.drawerOrder,
@@ -312,17 +382,22 @@ class DrawerViewModel(
 
     /**
      * How many open tasks each project with any has, from the local database (no request), while
-     * the counts are turned on in Settings; empty otherwise. Independent of the rings.
+     * the counts are turned on in Settings; empty otherwise. When "Include subprojects in task
+     * count" is on, each project's count includes open tasks from its active, listed subprojects.
+     * Independent of the rings.
      */
     val projectOpenCounts: StateFlow<Map<Long, Int>> =
         combine(
             tallies,
-            behaviorPrefsStore.getPrefs().map { it.showProjectTaskCount }.distinctUntilChanged(),
-        ) { tallies, show ->
+            stored.map { it.projectTree }.distinctUntilChanged(),
+            behaviorPrefsStore.getPrefs()
+                .map { it.showProjectTaskCount to it.includeSubprojectTaskCount }
+                .distinctUntilChanged(),
+        ) { tallies, tree, (show, includeSubprojects) ->
             if (!show || tallies == null) {
                 emptyMap()
             } else {
-                buildMap { for ((projectId, tally) in tallies) if (tally.open > 0) put(projectId, tally.open) }
+                computeProjectOpenCounts(tallies, tree, includeSubprojects)
             }
         }.flowOn(dispatchers.default)
             .stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), emptyMap())
@@ -407,15 +482,15 @@ class DrawerViewModel(
     }.stateIn(viewModelScope, SharingStarted.WhileSubscribed(5000), DrawerUiState())
 
     fun toggleProjectsExpanded() {
-        _sectionsExpanded.update { it.copy(projects = !it.projects) }
+        changeFolds { it.copy(projects = !it.projects) }
     }
 
     fun toggleListsExpanded() {
-        _sectionsExpanded.update { it.copy(lists = !it.lists) }
+        changeFolds { it.copy(lists = !it.lists) }
     }
 
     fun toggleTagsExpanded() {
-        _sectionsExpanded.update { it.copy(tags = !it.tags) }
+        changeFolds { it.copy(tags = !it.tags) }
     }
 
     fun saveCustomList(customList: CustomList) {
@@ -436,15 +511,15 @@ class DrawerViewModel(
 
     /** Opens or closes the projects below [projectId]. */
     fun toggleProjectCollapsed(projectId: Long) {
-        _sectionsExpanded.update { sections ->
+        changeFolds { sections ->
             val collapsed = sections.collapsedProjectIds
             sections.copy(collapsedProjectIds = if (projectId in collapsed) collapsed - projectId else collapsed + projectId)
         }
     }
 
-    /** Opens or closes a category's projects; kept on this device only, as long as the app runs. */
+    /** Opens or closes a category's projects; kept on this device only (contract 13.3). */
     fun toggleCategoryCollapsed(categoryId: String) {
-        _sectionsExpanded.update { sections ->
+        changeFolds { sections ->
             val collapsed = sections.collapsedCategoryIds
             sections.copy(collapsedCategoryIds = if (categoryId in collapsed) collapsed - categoryId else collapsed + categoryId)
         }
@@ -551,8 +626,9 @@ class DrawerViewModel(
         }
     }
 
-    /** Saves the new order of the labels after a drag: [idsInNewOrder] is every label, [movedId] the dragged one. */
+    /** Saves the new order of the labels after a drag (only in Manual order, section 26.3). */
     fun reorderLabel(movedId: Long, idsInNewOrder: List<Long>) {
+        if (!stored.value.canReorderLabels) return
         val current = stored.value.labels.map { it.id }
         val newOrder = idsInNewOrder.distinct().filter { it in current }
         if (movedId !in newOrder || newOrder == current) return
@@ -560,7 +636,11 @@ class DrawerViewModel(
         pendingOrder.update { it.copy(labelIds = newOrder) }
         viewModelScope.launch {
             reorderMutex.withLock {
-                if (saved { labelOrderPrefsStore.setOrder(newOrder) }) {
+                val save: suspend () -> Unit = {
+                    val prefs = labelOrderPreferences
+                    if (prefs != null) prefs.setManualOrder(newOrder) else labelOrderPrefsStore.setOrder(newOrder)
+                }
+                if (saved(save)) {
                     awaitStored { state -> state.labels.map { it.id } == newOrder }
                 }
                 pendingOrder.update { if (it.labelIds == newOrder) it.copy(labelIds = null) else it }
@@ -635,9 +715,11 @@ internal data class DrawerSources(
     val categories: ProjectCategoryState = ProjectCategoryState.EMPTY,
     /** The mode in effect and what work is (contract 22.5); [WorkState.OFF] while the feature is off or in All. */
     val work: WorkState = WorkState.OFF,
+    /** Standalone list project ids (contract 25.3). */
+    val standaloneIds: Set<Long> = emptySet(),
 )
 
-/** The drawer's state: pure, so it can run on any thread and be tested without a view model. */
+/** Overload kept for existing pure state tests passing a manual id list. */
 internal fun buildDrawerState(
     sources: DrawerSources,
     slots: List<BottomBarSlot>,
@@ -646,6 +728,40 @@ internal fun buildDrawerState(
     today: LocalDate,
     routinesEnabled: Boolean = true,
     bottomBarSmartListColors: Boolean = true,
+    bottomBarSecondRow: List<BottomBarSlot> = emptyList(),
+    hiddenViews: Set<DrawerView> = emptySet(),
+    plannerEnabled: Boolean = false,
+    proAvailability: Boolean = false,
+    proPromises: Boolean = false,
+    barViews: Set<DrawerView> = emptySet(),
+    drawerOrder: List<String> = emptyList(),
+): DrawerUiState = buildDrawerState(
+    sources = sources,
+    slots = slots,
+    reviewPrefs = reviewPrefs,
+    labelOrder = if (labelOrder.isEmpty()) LabelOrderSettings() else LabelOrderSettings(LabelOrder.MANUAL, labelOrder),
+    today = today,
+    routinesEnabled = routinesEnabled,
+    bottomBarSmartListColors = bottomBarSmartListColors,
+    bottomBarSecondRow = bottomBarSecondRow,
+    hiddenViews = hiddenViews,
+    plannerEnabled = plannerEnabled,
+    proAvailability = proAvailability,
+    proPromises = proPromises,
+    barViews = barViews,
+    drawerOrder = drawerOrder,
+)
+
+/** The drawer's state: pure, so it can run on any thread and be tested without a view model. */
+internal fun buildDrawerState(
+    sources: DrawerSources,
+    slots: List<BottomBarSlot>,
+    reviewPrefs: ReviewPrefs,
+    labelOrder: LabelOrderSettings,
+    today: LocalDate,
+    routinesEnabled: Boolean = true,
+    bottomBarSmartListColors: Boolean = true,
+    bottomBarSecondRow: List<BottomBarSlot> = emptyList(),
     hiddenViews: Set<DrawerView> = emptySet(),
     plannerEnabled: Boolean = false,
     proAvailability: Boolean = false,
@@ -676,6 +792,7 @@ internal fun buildDrawerState(
         listed
             .asSequence()
             .filterNot { reviewPrefs.excludeInbox && inboxId != null && it.id == inboxId }
+            .filterNot { it.id in sources.standaloneIds }
             .map {
                 ReviewMetadata.computeStatus(ReviewMetadata.parse(it.description), reviewPrefs.defaultCadenceDays, today)
             }
@@ -702,12 +819,14 @@ internal fun buildDrawerState(
         collapsedCategoryIds = collapsedCategories,
         projectItems = items,
         allProjects = active,
-        labels = applyLabelOrder(sources.labels, labelOrder),
+        labels = labelOrder.sort(sources.labels),
+        canReorderLabels = labelOrder.canReorder,
         customLists = sources.customLists,
         projectsExpanded = sources.expanded.projects,
         listsExpanded = sources.expanded.lists,
         tagsExpanded = sources.expanded.tags,
         bottomBarSlots = slots,
+        bottomBarSecondRow = bottomBarSecondRow,
         bottomBarSmartListColors = bottomBarSmartListColors,
         inboxProjectId = inboxId ?: 0L,
         reviewEnabled = reviewPrefs.enabled,
@@ -719,6 +838,7 @@ internal fun buildDrawerState(
         plannerEnabled = plannerEnabled,
         proAvailability = proAvailability,
         proPromises = proPromises,
+        standaloneProjectIds = sources.standaloneIds,
     )
 }
 
@@ -746,11 +866,40 @@ internal fun topLevelGroupIds(state: DrawerUiState, categoryId: String?): List<L
         ?.items?.map { it.project.id }
         .orEmpty()
 
-/** Orders [labels] by the stored client-side [order]; ids not present fall back to A to Z at the end. */
-private fun applyLabelOrder(labels: List<Label>, order: List<Long>): List<Label> {
-    if (order.isEmpty()) return labels.sortedBy { it.title.lowercase() }
-    val byId = labels.associateBy { it.id }
-    val ordered = order.mapNotNull { byId[it] }
-    val remaining = labels.filterNot { it.id in order }.sortedBy { it.title.lowercase() }
-    return ordered + remaining
+/** Top-level group helper above; labels are ordered through [LabelOrderSettings.sort]. */
+
+/**
+ * Open task counts per project for the drawer: either each project's own open tasks, or rolled up
+ * across active, listed subprojects in [tree] when [includeSubprojects] is on. Projects with zero
+ * open tasks are left out.
+ */
+internal fun computeProjectOpenCounts(
+    tallies: Map<Long, ProjectTally>,
+    tree: List<ProjectNode>,
+    includeSubprojects: Boolean,
+): Map<Long, Int> {
+    if (!includeSubprojects) {
+        return buildMap {
+            for ((projectId, tally) in tallies) {
+                if (tally.open > 0) put(projectId, tally.open)
+            }
+        }
+    }
+    return buildMap {
+        val treeIds = HashSet<Long>()
+        fun visit(node: ProjectNode): Int {
+            val id = node.project.id
+            treeIds += id
+            var sum = tallies[id]?.open ?: 0
+            for (child in node.children) {
+                sum += visit(child)
+            }
+            if (sum > 0) put(id, sum)
+            return sum
+        }
+        for (root in tree) visit(root)
+        for ((projectId, tally) in tallies) {
+            if (projectId !in treeIds && tally.open > 0) put(projectId, tally.open)
+        }
+    }
 }

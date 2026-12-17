@@ -8,7 +8,7 @@ Test vectors live in `test-fixtures/` in both repos and must stay byte-identical
 
 | Fixture | Covers |
 |---|---|
-| `cross-app-semantics-v1.json` | due-date rules, smart lists, weeks, custom-list windows, rules and sorting, saved-filter import, review math, completion hold, date display, collaboration, hidden tasks, synced preferences, task order, project categories, guided organizing, routines on Today, time blocks, Events and calendars, Pro, Work and Personal, When choices, making a task a subtask |
+| `cross-app-semantics-v1.json` | due-date rules, smart lists, weeks, custom-list windows, rules and sorting, saved-filter import, review math, completion hold, date display, collaboration, hidden tasks, synced preferences, task order, project categories, guided organizing, routines on Today, time blocks, Events and calendars, Pro, Work and Personal, When choices, making a task a subtask, standalone lists, label order |
 | `nlp-corpus-v1.json` | quick-add parsing |
 | `routine-archive-v1.json` | routine merge, pruning and archive rules |
 | `ai-tools-v1.json` | the assistant (see `ai-assistant-v1.md`) and Pro's Copilot prompt (section 21.12) |
@@ -131,18 +131,25 @@ these fields:
 | `rule` | string, optional | A condition in Vikunja's filter language (section 3.5). Absent or empty means no rule. |
 | `rule_include_nulls` | boolean, optional | Whether a condition of the rule also matches a task without a value for its field (section 3.5). Absent means `false`. |
 | `then_by` | array, optional | Further sort keys after `sort_by` and `order_by`, each `{ "sort_by", "order_by" }` (section 3.6). Absent means none. |
+| `include_subprojects` | boolean, optional | Whether `project_ids` also matches active descendant subprojects of the listed projects (section 3.2). Absent means `false`. |
+| `category_ids` | array of strings, optional | Project category ids to include or exclude (section 3.2). Absent or empty means no condition. |
+| `category_filter_mode` | string, optional | `include` (default) or `exclude` for `category_ids` (section 3.2). Absent or another value means `include`. |
+| `exclude_subtasks` | boolean, optional | Whether subtasks (tasks with a `parenttask` relation) are excluded (section 3.2). Absent means `false`. |
 
-The list value (next to `id`, `name`, `icon` and `filter`) gains `saved_filter_id`, a whole
+The list value (next to `id`, `name`, `icon` and `filter`) gains `color`, a 6-digit hex colour
+(`#rrggbb`, lowercase); `saved_filter_id`, a whole
 number, when the list was imported from a Vikunja saved filter (section 3.7); `project_view`, an
 object `{ "project_id", "view_id" }` of whole numbers, when it was imported from a project view
 (section 3.9); and `import_base`, an object, what the import took from Vikunja (section 3.7). The
 custom-list document gains `imported_saved_filters` at its top level: the ids of every saved filter
 any device imported, as an array of whole numbers (section 3.7).
 
-Apps write `assigned`, `comments`, `shared_only`, `changed_within_days`, `reminder`, `rule`,
-`rule_include_nulls`, `then_by`, `saved_filter_id`, `project_view` and `import_base` only when they
-are set. A string value of `assigned`, `comments` or `reminder` that this version does not know is
-kept as it is and is no condition, like a `due_date_filter` from a newer app.
+Apps write `color`, `assigned`, `comments`, `shared_only`, `changed_within_days`, `reminder`, `rule`,
+`rule_include_nulls`, `then_by`, `include_subprojects`, `category_ids`, `category_filter_mode` (only
+when `exclude` with a non-empty `category_ids`), `exclude_subtasks`, `saved_filter_id`, `project_view`
+and `import_base` only when they are set. A string value of `assigned`, `comments` or `reminder` that
+this version does not know is kept as it is and is no condition, like a `due_date_filter` from a
+newer app.
 
 Both apps' protocol normalizers must **preserve unknown fields** in list values and filters
 from now on, so a future field added by one app survives a round trip through the other.
@@ -151,6 +158,11 @@ A list's `icon` is a key of the shared icon set (`folder`, `star`, ... `palette`
 an app does not know is drawn as the filter icon), or `none`: the list is drawn without an icon,
 and its name starts where the icon would be (a name may begin with an emoji instead). Places that
 need an icon whatever the list says (a bottom-bar slot, which has its own) are not affected.
+
+A list's `color` tints its icon wherever the list is drawn (sidebar, drawer, Settings), just like
+a project's `hex_color`. Input with or without a leading `#` and in any case normalizes to
+lowercase `#rrggbb`; empty or invalid values are omitted (default icon colour). Places that pick
+their own colour (such as a bottom-bar slot) are not affected.
 
 ### 3.1 Date windows (`due_date_filter`)
 
@@ -170,15 +182,36 @@ For `today`, `this_week` and `this_month`: when `include_overdue` is true (or ab
 with a local due date before T are included too. `overdue`, `has_due_date`, `no_due_date` and
 `all` ignore the flag.
 
+The server keeps "no date" as SQL NULL, and no filter comparison is true for NULL (not even
+`due_date = '0001-01-01T00:00:00Z'`; checked against Vikunja 2.4.0). So `no_due_date` adds no
+server clause and the device keeps the tasks without a date; `has_due_date` may send
+`due_date != '0001-01-01T00:00:00Z'`, which drops them.
+
 ### 3.2 Other conditions
 
 - `include_done: false` keeps open tasks only.
+- `exclude_subtasks: true` excludes any task that has a `parenttask` relation (a subtask, whether
+  or not its parent matches the list, is open or is done). Adds no server clause; evaluated on the
+  device.
 - `project_ids` with `project_filter_mode` `include` (default) keeps tasks in those projects;
-  `exclude` removes them.
-- `include_today_all_projects` (only with a non-empty `project_ids`): a task passes the project
-  condition if it passes the include/exclude rule above **or** it falls in the `today` window
-  (which honors `include_overdue`). This works the same in include and exclude mode. The date
-  window still applies to every task.
+  `exclude` removes them. When `include_subprojects` is `true`, each project in `project_ids` also
+  matches every active (non-archived) descendant reachable by walking `parent_project_id` through
+  active projects (cycle-safe) — so `include` includes their tasks and `exclude` excludes them.
+  Because the server does not know subproject ancestry, `include_subprojects: true` omits the
+  server `project_id` clause and filters on the device.
+- `category_ids` with `category_filter_mode` `include` (default) keeps tasks whose project belongs
+  to one of those project categories (section 13); `exclude` removes them. A project's category is
+  resolved from its top-level listed ancestor (section 13.2: non-archived, not the Inbox, walking
+  `parent_project_id` through listed projects, cycle-safe), so subprojects inherit their top-level
+  project's category and the Inbox, archived projects, cycles and uncategorized projects have none.
+  Vikunja knows nothing of categories, so this condition adds no server clause and filters on the
+  device. When both `project_ids` and `category_ids` are non-empty, both must pass.
+- `include_today_all_projects` (when `project_ids` or `category_ids` is non-empty): a task passes
+  the project and category conditions if it passes the rules above **or** it falls in the `today`
+  window (which honors `include_overdue`). This works the same in include and exclude mode. The date
+  window, `exclude_subtasks` and all other conditions still apply to every task.
+- Vectors for `exclude_subtasks`, `include_subprojects`, `category_ids` and `category_filter_mode`:
+  the `customListScope` block of the fixture.
 - `priority_filter` keeps tasks whose priority is in the list.
 - `label_ids` keeps tasks with at least one of the labels.
 - `reminder: any` keeps tasks with a reminder: at least one entry in the task's `reminders` (a
@@ -427,8 +460,8 @@ source that has a list, the app shows the parts that are not `same`, with their 
 values, and asks:
 
 - **Overwrite**: the four parts take the new import's values and `import_base` becomes the new
-  import's. Everything else stays: the list's `id`, `icon`, place in the order, its other conditions,
-  Pro's keys and unknown fields.
+  import's. Everything else stays: the list's `id`, `icon`, `color`, place in the order, its other
+  conditions, Pro's keys and unknown fields.
 - **Skip**: the list stays as it is and `import_base` becomes the new import's, so the same change
   is not offered again. A part that differs then reads `vicu`.
 
@@ -555,9 +588,18 @@ the date and recurrence rules.
     is due tomorrow at 15:00 with the title "Call Ana about Saturday", and "Party Saturday
     oct 17" is due on 2026-10-17 with the title "Party Saturday". A time is not another date
     ("Call wed 3pm" is Wednesday at 15:00); `in N hours|minutes` is.
-- Three-letter weekday abbreviations (`mon`, `tue`, `tues`, `wed`, `thu`, `thur`, `thurs`,
-  `fri`, `sat`, `sun`) only count as dates when preceded by `on`, `next`, `this`, `by` or
-  `due`, or followed by a time. Full weekday names always count. "Buy sun cream" has no date.
+- Full weekday names always count. The short names (`mon`, `tue`, `tues`, `wed`, `thu`, `thur`,
+  `thurs`, `fri`, `sat`, `sun`) are also plain words ("Buy sun cream", French "Appeler mon
+  frère"), so one only counts as a date when:
+  - `on`, `next`, `this`, `by`, `due` or `every` is right before it;
+  - a time, the name of a time of day (section 5.6), `this week` or `next week` is right after it
+    ("Call wed 3pm", "Gym fri morning", "Meet fri next week");
+  - or it is the last word: nothing follows it but spaces, punctuation (`. , ! ? ; )`) and labels,
+    projects, priorities or other text the parser took out. "Call mom mon" is due on Monday, and
+    so is "Call mom mon @home p2". Words that stay in the title do follow it ("Rest sat for 30m"
+    and "Notes we sat yesterday" have no date). The last word does not count right after `the`,
+    `and`, `or`, `&`, `to`, `until`, `till`, `through` or a dash between spaces: "Sit in the sun",
+    "Open sat and sun" and "Trip fri to sun" have no date.
 - Dates without a year that already passed this year roll to next year (`jan 15` in October
   is next January). A date equal to today stays today.
 - Slash dates follow the device locale's day/month order (`en-US`: month/day; most other
@@ -590,7 +632,7 @@ the date and recurrence rules.
   (biweekly and fortnightly = every 2 weeks). Shorthand counts when it is the whole remaining
   input or its last word ("Water plants daily"), not when other words follow it ("weekly
   standup", "daily review tomorrow").
-- `every <weekday>` (full name) means weekly, with the due date on the next occurrence of that
+- `every <weekday>` (full or short name) means weekly, with the due date on the next occurrence of that
   weekday (today included) unless the input has another date. A time after it applies ("every
   monday 10am").
 - The API mapping is unchanged (monthly is `repeat_mode` 1; `every N months` for N > 1 and
@@ -1570,6 +1612,7 @@ A key is added here, in both repos, in the release that starts writing it.
 | `task_order` | a task order key (section 12.1) | `due_date_first` |
 | `task_order.project.<id>` | a task order key, or `null` | follows the parent project, then `task_order` (section 12.3) |
 | `projects.show_done` | `true`: every project ends with its Completed row; or `null`. Any other value acts as the default and is kept; section 12.6 | no Completed row |
+| `anytime.exclude_dated` | `true`: Anytime (view, Quick View, widgets, Ask) leaves out tasks that have a due date; or `null`. Any other value acts as the default and is kept | tasks with or without a due date |
 | `place.<placeId>` | a saved place's name, `{"name": "Home"}`, or `null` (deleted); section 11.7 | none |
 | `location_reminder.<taskId>` | a task's location reminder, `{"place", "trigger", "radius_m"}`, or `null`; section 11.7 | none |
 | `routine_reminders.<routineId>` | `"off"`: no reminders of that shared routine on this account; or `null`. Any other value acts as the default and is kept; section 6.9 | on: the routine's own reminder settings |
@@ -1594,9 +1637,12 @@ A key is added here, in both repos, in the release that starts writing it.
 | `repeat_rule.<taskId>` | `{"until"?, "count"?, "catch_up"?}`, or `null`; section 21.13 | no end |
 | `work.label` | the id of the work label, a whole number above 0, or `null`. Any other value acts as the default and is kept; section 22.1 | no work label |
 | `work.project.<projectId>` | `true` (work) or `false` (not work), or `null`. Any other value acts as the default and is kept; section 22.1 | follows the parent project, then not work (section 22.2) |
+| `standalone.project.<projectId>` | `true` (standalone list) or `false` (normal), or `null`. Any other value acts as the default and is kept; section 25.1 | follows the parent project, then normal (section 25.2) |
 | `when.times` | the times of day, `[{"name", "time"}]`, or `null`. Any other value acts as the default and is kept; section 23.1 | Morning 09:00, Noon 12:00, Afternoon 15:00, Evening 18:00 |
 | `when.days` | the When pickers' day choices, an array of choice ids, or `null`. Any other value acts as the default and is kept; section 23.2 | `["today", "this_evening", "tomorrow", "this_weekend", "next_week"]` |
 | `when.move_by` | the When pickers' Move by steps, an array of step ids, or `null`. Any other value acts as the default and is kept; section 23.3 | `["1d", "2d", "1w", "1m"]` |
+| `label_order` | a label order key (section 26.1): `"title_desc"`, `"newest"`, `"oldest"`, `"manual"`, or `null`. Any other value acts as the default and is kept | `"title"` (A to Z) |
+| `label_order.manual` | an array of distinct positive whole label ids in manual display order, or `null`; section 26.1 | empty (A to Z) |
 
 ### 11.4 The Inbox
 
@@ -1700,27 +1746,33 @@ Inbox project.
 
 ### 12.4 Dragging
 
-In `manual` every row can be dragged; in `due_date_first` only undated rows, among themselves; in
-the other orders none. The Move up and Move down actions follow the same rule.
+A row can only go where the order would leave it:
+
+- In `manual` every row trades places with every other.
+- In `due_date_first` a row trades places with the rows that have the same due date (the same
+  instant), and the undated rows with each other. It never passes a row with another due date: 09:00
+  and 10:00 on one day stay in time order, and a date-only task does not mix with the timed ones.
+- In the other orders no row can be dragged.
+
+The rows a row trades places with are next to each other in the list. A drop gives the moved task a
+position between its new neighbours **among those rows**; the positions of the other rows say nothing
+about where it goes. When there is no room between the two, those rows alone are spread out again.
+The Move up and Move down actions follow the same rules. A drop on a place the order does not allow
+changes nothing.
 
 ### 12.5 Vectors
 
 `taskOrder.tasks` gives tasks (`id`, `title`, `due` as a UTC instant, the null date or `null`,
 `priority`, `position` (absent: 0), `created` as a UTC instant or `null`). `taskOrder.sort` gives an
 order and the expected ids. `taskOrder.resolve` gives parents, entries and, per project, the order
-used. `taskOrder.drag` gives an order and the ids that can be dragged.
+used. `taskOrder.drag` gives an order and its `groups`: the rows that trade places with each other,
+as listed (a row with none to trade with is left out). `taskOrder.drop` gives an order, the task to
+`move`, the task whose place it takes (`over`) and the ids as listed afterwards, sorted again by the
+new positions, or `null` when the drop is refused.
 
 ### 12.6 Completed tasks in a project
 
-While `projects.show_done` is `true` (Settings, Projects: "Show completed tasks"), a project's list,
-the Inbox included, ends with a folded row: "Completed" and how many done tasks the project has
-itself (not its subprojects'). Opened, it lists them by completion, newest first (`done_at`, then
-the higher id), 20 at a time with "Show more"; each row is struck through and shows the day it was
-completed as the Logbook groups it (`logbook.group`, section 8.3). A done subtask is a row of its
-own, not nested under its parent, so the rows add up to the count. Ticking a row reopens the task,
-as anywhere else. The row follows the Work and Personal mode as the Logbook does (section 22), and
-not a project's label filter (section 17.2). Whether it is open is per device and forgotten when
-the project is left. Smart lists, labels, custom lists and widgets do not have it.
+While `projects.show_done` is `true` (Settings, Projects: "Show completed tasks") — or on any standalone list regardless of that setting (section 25.4) — a project's list, the Inbox included, ends with a folded row when it has at least one completed task to show: "Completed" and how many done tasks the project and its active descendant sections have (hidden metadata tasks and completed subtasks of uncompleted parents excluded). When that count is 0, the Completed row is hidden. Completed subtasks whose parent (or any ancestor) is still uncompleted — including a parent still held in the open list above after completion on the current screen — are excluded from the Completed row, its count, and "Uncheck all", because they remain accessible under their open parent above. A done subtask whose ancestors are all completed is a row of its own, not nested under its parent, so the rows add up to the count. Opened, it lists them by completion, newest first (`done_at`, then the higher id), 20 at a time with "Show more"; each row is struck through, shows the day it was completed as the Logbook groups it (`logbook.group`, section 8.3), and names its section when it belongs to a subproject. Ticking a row reopens the task, as anywhere else. When the count is above 0, an "Uncheck all" action is offered (on the Completed row and in the project menu) to reopen every rolled-up done task eligible for the Completed row after confirmation. The row follows the Work and Personal mode as the Logbook does (section 22), and not a project's label filter (section 17.2). Whether it is open is per device and forgotten when the project is left. Smart lists, labels, custom lists and widgets do not have it.
 
 ---
 
@@ -1991,7 +2043,25 @@ person decides, and each can be skipped. An action is written at once:
 - *Inbox*: tasks of the Inbox without a due date, in the Inbox's order.
 - *Coming up*: due one to three days after the day, without a block on the day, by due date, then
   priority from high to low, then id.
-- *From a project* the person picks: its tasks, in its order, at most six.
+- *Added*: the ticked tasks that are in none of the groups above and not on Add more's list as shown,
+  in the order they were ticked.
+
+**Add more** comes last. It lists open tasks to tick from a list the person picks, or found by
+title. Standalone lists (25.3) are left out, except in the project the person picks.
+
+- *No date*: tasks without a due date, by priority from high to low, then id.
+- *Next 7 days*: due after the day and at most seven days after it, by due date, then priority
+  from high to low, then id.
+- *A project*: its tasks, in its order.
+- *Found*: while the find text is not empty, in place of the list, every open task whose title holds
+  the text (trimmed, any case), by due date (tasks without one last), then priority from high to low,
+  then id.
+
+A list leaves out the tasks of On the day, Inbox and Coming up. Found tasks are not left out: each
+says which of those groups holds it, and its tick is the same tick. Add more shows ten tasks at a
+time and the person asks for ten more. A tick stays whatever list is picked or text is found: a
+ticked task counts in the meter and the draft wherever it is, and one that is no longer shown moves
+to Added.
 
 Each task to place has a length: the person's choice, else the assistant's, else
 `planner.default_length`. **To place** is the ticked tasks without a block on the day, less those
@@ -2027,7 +2097,10 @@ around it.
 Vectors: `planSession` in `cross-app-semantics-v1.json`, with `now`, `hours`, `defaultLength`,
 `inboxProjectId` and `tasks` (local wall-clock times; absent fields are done false, due, start and
 end null, priority 0, project 2); `leftovers`, `leftoverActions`, `groups` (`onDay`, `inbox`,
-`comingUp`), `freeRanges`, `meter`, `draft`, `accept` and `reminders`.
+`comingUp`), `addMore` (a `list`: `no_date`, `next7` or `project` with the tasks of `project` in the
+order given, or a `find` text; `expect` the ids listed and, for found tasks, `in`: the group that
+holds each, `onDay`, `inbox` or `comingUp`), `added` (`ticked` in the order ticked, `shown`),
+`freeRanges`, `meter`, `draft`, `accept` and `reminders`.
 
 ---
 
@@ -2112,8 +2185,10 @@ A block on any other day stays, and so does a block when only the due date's tim
 - The Today list also holds tasks with a block starting today (section 2). Upcoming, custom lists,
   overdue and the guided queues read the due date only.
 - A row with a block shows it with `row.block` (section 8.3), next to its due phrase as usual. A
-  date-only due date on the block's own day is left out, because the block already says that day; an
-  overdue one stays.
+  date-only due date on the block's own day is left out, because the block already says that day.
+  When that due date is overdue, the block phrase takes the overdue style in its place, so the row
+  says the day once and still warns. A due date with a time, or on another day, stays beside the
+  block. Vectors: `timeBlocks.rowDates`.
 - **A day's tasks without a time** sit in a row above that day's timeline, on every view of the
   planner: open tasks whose due date is that local day, date-only (a legacy midnight counts), and
   that have no block on that day. A task with a due time is a marker instead (16.7), and an overdue
@@ -3599,7 +3674,8 @@ this device is related once its create has reached the server.
   card's More menu; "Add existing task" under the open card's subtasks; "Remove from parent" in a
   subtask's menu in the card and in the task menu of a task that has a parent. Dragging a row onto
   the middle of another row makes it that row's subtask: the row under the pointer is outlined and
-  the dragged chip says whose subtask it becomes; the top and bottom quarter of a row still reorder.
+  the dragged chip says whose subtask it becomes; the top and bottom quarter of a row still reorder,
+  and never make a subtask, also where the order does not let the row go there (section 12.4).
   A subtask dragged out from under its parent is taken out of it as in 24.4: in the open card, a
   subtask let go outside the card (a drop inside still reorders, and a lone subtask can be dragged
   too); in a list that shows subtasks under their parent, a subtask row let go on a place in the
@@ -3623,3 +3699,148 @@ this device is related once its create has reached the server.
 tasks with their title and project (`done` and `hidden` when true), the writable projects, the tasks
 being attached and the search, and the ids offered in order; `candidates.children` the same for
 "Add existing task", with the parent instead of the tasks being attached.
+
+---
+
+## 25. Standalone lists
+
+A project can be marked as a **standalone list** (for packing lists, shopping lists, reference
+checklists, and other collections whose tasks should not spill into passive views). Nothing leaves a
+standalone list unless explicitly pulled out by a due date, a time block, a reminder, a tag, or a
+custom list that asks for it. The setting belongs to the account and syncs through the preferences
+carrier (section 11); Vikunja still sees an ordinary project and tasks, so sharing works unchanged.
+
+### 25.1 Keys
+
+- `standalone.project.<projectId>`: `true` (standalone list) or `false` (normal), or `null` (no
+  entry). `<projectId>` is the server's project id, a whole number above 0. A value of another shape
+  is no entry and is kept.
+- Entries of deleted projects are not used; the app that deletes a project writes `null` to its
+  entry.
+
+### 25.2 Standalone projects
+
+A project is a **standalone list** by its own entry, else by the entry of its nearest ancestor that
+has one (walking `parent_project_id`; a parent that is not listed and a loop end the walk), else it
+is normal (`false`). So marking a project marks every subproject below it, a subproject can be
+opted back out with `false`, and one below that can be marked standalone again with `true`.
+
+- The Inbox is never a standalone list. Its own entry is not used, also not by its subprojects,
+  which follow their own entry or are normal. Marking is not offered on the Inbox.
+- Archived projects follow the same rule.
+- **Marking:** toggling "Standalone list" writes the project's own entry and nothing else: `null`
+  when the project would be what the person wants without an entry (`want === parentIsStandalone`),
+  else `true` or `false`. Entries below it are left alone.
+
+### 25.3 Where tasks show
+
+- **Always shown:**
+  - the project's own screen (and the sidebar / drawer, where standalone projects display a muted
+    eye-off indicator);
+  - **Today** and **Upcoming** whenever a task has a due date or time block;
+  - **reminders and notifications** of any kind (task reminders, location reminders, daily summary
+    due-today counts);
+  - **Tag views** (a task carrying a label always shows under that label).
+- **Hidden from:**
+  - **Anytime** (and Anytime widgets / Quick View);
+  - **Logbook** (excluded on the server with `project not in <ids>`, combined with any Work and
+    Personal clause using `&&`, and filtered on the device);
+  - **Review** (excluded from Due, All, and review badge counts);
+  - **Search**, **Quick Find**, and **Command Palette tasks** (the standalone project itself remains
+    searchable as a project destination in Command Palette);
+  - **Plan** unscheduled task lists and Plan my day (time blocks stay on the timeline);
+  - **Guided organizing** queues;
+  - **AI Assistant** general task lists and searches (unless inspecting that specific project or
+    filtering by label);
+  - **Custom lists** (and Quick View / Custom List widgets), **except** when the list explicitly
+    pulls the task in:
+    1. `project_ids` is non-empty, `project_filter_mode` is not `"exclude"`, and `project_ids`
+       contains `task.project_id` (or, when `include_subprojects` is `true`, an active ancestor of
+       `task.project_id`); or
+    2. `label_ids` is non-empty (filtering by a label includes tagged tasks from standalone lists);
+       or
+    3. `rule` is a valid rule containing a positive term (`=` or `in`) on `labels`, `project`, or
+       `project_id`.
+- **Nested subtasks:** where a list nests subtasks under their parent, a row under a shown row stays
+  shown with it; a subtask in a standalone project that matches a shown view (such as Today or a Tag
+  view) is listed as that view lists a task without its parent.
+
+### 25.4 Completed rollup and Uncheck all
+
+- A standalone list shows the folded **Completed** row on its project screen whenever its rolled-up
+  completed count is above 0 (section 12.6), even while `projects.show_done` is off, because its
+  completed tasks are hidden from the Logbook.
+- **Section rollup:** for a project `P`, its rolled-up project ids are `P` together with every
+  non-archived descendant reachable by following `parent_project_id` down from `P` (cycle-safe,
+  sorted ascending). Both the **Completed** row and **Uncheck all** operate across these rolled-up
+  project ids, excluding hidden metadata tasks (section 10.1), completed subtasks of uncompleted
+  parents (section 12.6), and respecting Work and Personal mode (section 22).
+- **Uncheck all:** offered on any project when its rolled-up completed count is above 0 (in the
+  project menu and on the Completed row header). After confirmation showing the count, it reopens
+  every rolled-up non-metadata done task eligible for the Completed row (`{ "done": false }`)
+  sequentially through the app's write gate.
+
+### 25.5 Vectors
+
+`standaloneProjects` in `cross-app-semantics-v1.json`. `keys` gives a key and the project id it
+names; `writable` a key, a value and whether an app may write it; `resolve` runs on
+`standaloneProjects.projects` (`id`, `parent`, `archived` optional) with `inboxProjectId` and gives
+entries and the standalone project ids; `mark` gives `parentIsStandalone`, `want` and the entry
+written; `descendants` gives a project id and its rolled-up active project ids (self + active
+descendants); `logbookClause` gives standalone ids and an optional Work/Personal clause and the
+combined server clause; `customListAllows` gives standalone ids, a task's `project_id`, a custom
+list filter and whether the task is allowed by the standalone rule.
+
+---
+
+## 26. Label order
+
+How labels are ordered in the sidebar / drawer, Settings, and label pickers (the project page's
+label filter bar keeps its own alphabetical order, section 17.2). Vikunja has no position field on
+labels, so the order syncs per account through the preferences carrier (section 11).
+
+### 26.1 Keys and orders
+
+- `label_order`: `"title"` (the default, written as `null`), `"title_desc"`, `"newest"`, `"oldest"`,
+  or `"manual"`. Any other value acts as `"title"` and is kept.
+- `label_order.manual`: an array of distinct positive whole label ids (`[12, 4, 9]`), or `null`.
+  When read, duplicates and entries that are not positive whole numbers are ignored; a non-array
+  acts as empty and is kept. Apps write only distinct positive whole ids (never negative offline
+  temporary ids), or `null` when cleared.
+
+| Key | Order |
+|---|---|
+| `title` (default) | By title, A to Z |
+| `title_desc` | By title, Z to A |
+| `newest` | Most recently created first |
+| `oldest` | Oldest created first |
+| `manual` | In the order of `label_order.manual`, then any remaining labels by `title` (A to Z) |
+
+### 26.2 Comparing labels
+
+- Titles are compared lowercased (Unicode lowercase without locale rules), by UTF-16 code units
+  (same rule as sections 12.2 and 17.2).
+- Created dates are compared as parsed instants, never as strings. A missing, empty, null-date
+  (`0001-01-01T00:00:00Z`) or unreadable `created` date comes last in both `newest` and `oldest`.
+- Every order ends with the label `id` ascending (lower first), so equal rows land in the same place
+  on every device.
+- In `manual`, labels whose ids appear in `label_order.manual` come first in that order (ignoring
+  ids that name no label); every other label follows by `title` ascending and then `id` ascending.
+
+### 26.3 Dragging and migration
+
+- Only in `manual` order can label rows be dragged (in the sidebar / drawer and in Settings). Move
+  up and Move down actions follow the same rule.
+- Reordering writes `label_order.manual` with the new order of positive label ids.
+- **One-time migration (section 11.5):** on mobile, a device with a non-empty local drawer label
+  order from an earlier version moves it once after its first successful read of the carrier when
+  the carrier has no `label_order` entry, writing `label_order = "manual"` and `label_order.manual`
+  with its positive ids, and clears the local store.
+
+### 26.4 Vectors
+
+`labelOrder` in `cross-app-semantics-v1.json`. `labels` gives labels (`id`, `title`, `created` as a
+UTC instant, the null date, unreadable or `null`). `sort` gives an `order`, optional `manual` ids
+and the expected ids. `readOrder` and `readManual` test reading stored preference values. `writable`
+tests which key/value pairs may be written. `drag` gives an order and whether label rows can be
+dragged.

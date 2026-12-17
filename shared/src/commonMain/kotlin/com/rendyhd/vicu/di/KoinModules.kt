@@ -32,6 +32,8 @@ import com.rendyhd.vicu.ui.screens.guided.GuidedWriter
 import com.rendyhd.vicu.util.AppMessages
 import com.rendyhd.vicu.util.postIfRefused
 import com.rendyhd.vicu.util.BuildInfo
+import com.rendyhd.vicu.util.InstallSource
+import com.rendyhd.vicu.util.platformInstallSource
 import com.rendyhd.vicu.permission.NotificationPermissionCoordinator
 import com.rendyhd.vicu.util.DayClock
 import com.rendyhd.vicu.util.NetworkMonitor
@@ -95,6 +97,7 @@ val databaseModule = module {
     single { NotificationPermissionStore(createDataStore(get(), "notification_permission")) }
     single { NotificationPrefsStore(createDataStore(get(), "notification_prefs")) }
     single { ProjectSectionPrefsStore(createDataStore(get(), "project_section_prefs")) }
+    single { DrawerFoldPrefsStore(createDataStore(get(), "drawer_folds")) }
     single { ReminderAlarmRegistry(createDataStore(get(), "reminder_alarm_registry"), get()) }
     single { ReviewPrefsStore(createDataStore(get(), "review_prefs")) }
     single { RoutinePrefsStore(createDataStore(get(), "routine_prefs")) }
@@ -104,6 +107,18 @@ val databaseModule = module {
     single { ProLedgerStore(createDataStore(get(), "pro_ledger")) }
     single { TempIdGenerator(createDataStore(get(), "temp_ids")) }
     single { ThemePrefsStore(createDataStore(get(), "theme_prefs")) }
+    single { UpdatePrefsStore(createDataStore(get(), "update_check")) }
+    // Settings, About: the GitHub update check (only an install from GitHub uses it).
+    single {
+        AppUpdates(
+            engine = get(),
+            store = get(),
+            time = get(),
+            scope = get(),
+            source = InstallSource.of(platformInstallSource(get()), BuildInfo.isDebug, BuildInfo.versionName),
+            currentVersion = BuildInfo.versionName,
+        )
+    }
     single { SavedPlacesStore(createDataStore(get(), "saved_places"), get()) }
     single { LocationReminderStore(createDataStore(get(), "location_reminders"), get()) }
     single { LocationRepository(synced = get<SyncedPreferences>(), positions = get(), local = get()) }
@@ -181,6 +196,7 @@ val repositoryModule = module {
             messages = get(),
             workMode = get(),
             subtaskPlacer = get(),
+            standaloneProjects = get(),
         )
     }
     single<ProjectRepository> {
@@ -208,6 +224,7 @@ val repositoryModule = module {
             tempIds = get(),
             labelRefresher = get(),
             writeGate = get(),
+            labelOrderPreferences = get(),
         )
     }
     single<AttachmentRepository> {
@@ -251,10 +268,12 @@ val repositoryModule = module {
             projectDao = get(),
             messages = get(),
             time = get(),
+            labelOrderPrefs = get(),
         )
     }
     // A change redraws the widgets that show a project in its order (SyncedPreferences.set does).
     single { TaskOrderPreferences(synced = get<SyncedPreferences>()) }
+    single { LabelOrderPreferences(synced = get<SyncedPreferences>()) }
     single { RoutinePersonalPreferences(synced = get<SyncedPreferences>()) }
     single { ProjectCategoryPreferences(synced = get<SyncedPreferences>()) }
     single { ProjectIconPreferences(synced = get<SyncedPreferences>()) }
@@ -276,12 +295,25 @@ val repositoryModule = module {
     single { PlannerPreferences(synced = get<SyncedPreferences>()) }
     // "Show completed tasks" (contract 12.6) and the Completed row the Project and Inbox screens share.
     single { ProjectShowDonePreferences(synced = get<SyncedPreferences>()) }
+    // "Hide dated tasks in Anytime" (contract 11.3).
+    single { AnytimePreferences(synced = get<SyncedPreferences>(), hooks = get()) }
     single {
         ProjectCompletedRows(
             tasks = get(),
             preferences = get(),
             workMode = get(),
             progress = get(),
+            projectRepository = get(),
+            standaloneProjects = get(),
+        )
+    }
+    // Standalone lists (contract 25): per-project flag keeping tasks out of passive views.
+    single {
+        StandaloneProjectsSource(
+            synced = get<SyncedPreferences>(),
+            projectRepository = get(),
+            authManager = get(),
+            hooks = get(),
         )
     }
     // Work and Personal (contract 22): the device's mode, what work is, and the rule lists apply.
@@ -489,6 +521,9 @@ val commonModule = module {
             taskOrders = get(),
             weekStart = { get<WeekStartPreferences>().current() },
             workMode = get(),
+            standaloneProjects = get(),
+            anytimePreferences = get(),
+            categoryPreferences = get(),
         )
     }
     single { AppIconCount(states = get(), notificationPrefs = get(), dayClock = get()) }
@@ -551,6 +586,7 @@ val commonModule = module {
             offlineAttachments = get(),
             proLedger = get(),
             accountEpoch = get(),
+            drawerFolds = get(),
         )
     }
     single {
@@ -578,6 +614,7 @@ val commonModule = module {
             collabState = get<CollaborationRepository>().state,
             dayClock = get(),
             workMode = get(),
+            standaloneProjects = get(),
         )
     }
     single { GuidedWriter(tasks = get(), proposals = get(), dayClock = get(), workMode = get()) }
@@ -595,6 +632,8 @@ val commonModule = module {
             appScope = get(),
             iconPreferences = get(),
             workMode = get(),
+            standaloneProjects = get(),
+            taskRepository = get(),
         )
     }
     single {

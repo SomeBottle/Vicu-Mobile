@@ -3,6 +3,8 @@ package com.rendyhd.vicu.ui.screens.plan
 import com.rendyhd.vicu.data.repository.WorkModeSource
 import com.rendyhd.vicu.data.repository.inWorkMode
 import com.rendyhd.vicu.data.repository.stateOrOff
+import com.rendyhd.vicu.data.repository.StandaloneProjectsSource
+import com.rendyhd.vicu.data.repository.withoutStandalone
 import com.rendyhd.vicu.calendar.PlanCalendarDays
 import com.rendyhd.vicu.calendar.PlanCalendars
 import androidx.lifecycle.ViewModel
@@ -108,6 +110,8 @@ class PlanMyDayViewModel(
     private val time: TimeSource = SystemTimeSource,
     /** Work and Personal (contract 22): the lists follow the mode, blocks of the other mode stay as busy time; none in tests. */
     private val workMode: WorkModeSource? = null,
+    /** Standalone lists (contract 25.3): excluded from unscheduled Plan my day queues; none in tests. */
+    private val standaloneProjects: StandaloneProjectsSource? = null,
 ) : ViewModel() {
 
     private val choices = MutableStateFlow(PlanChoices())
@@ -142,7 +146,7 @@ class PlanMyDayViewModel(
     private val inboxList = authManager.inboxProjectId.distinctUntilChanged().flatMapLatest { id ->
         projectList(id).map { id to it }
     }
-    private val pickedList = choices.map { it.projectId }.distinctUntilChanged().flatMapLatest(::projectList)
+    private val pickedList = choices.map { it.addFromProject }.distinctUntilChanged().flatMapLatest(::projectList)
 
     private val routines: Flow<List<TimelineRoutine>> = combine(
         day,
@@ -180,7 +184,12 @@ class PlanMyDayViewModel(
         val picked: List<Task>,
     )
 
-    private val lists = combine(dayList, taskRepository.getAllOpenTasksFlat().inWorkMode(workMode), inboxList, pickedList) { d, open, inbox, picked ->
+    private val lists = combine(
+        dayList,
+        taskRepository.getAllOpenTasksFlat().withoutStandalone(standaloneProjects).inWorkMode(workMode),
+        inboxList,
+        pickedList,
+    ) { d, open, inbox, picked ->
         Lists(d, open, inbox, picked)
     }
 
@@ -369,7 +378,17 @@ class PlanMyDayViewModel(
         }
     }
 
-    fun setProject(id: Long?) = choices.update { it.copy(projectId = id) }
+    /** Add more's list: picking the one picked again puts it away. A new list starts at its first page. */
+    fun setAddFrom(from: AddFrom?) = choices.update {
+        it.copy(addFrom = from.takeIf { next -> next != it.addFrom }, addMoreShown = PlanDay.ADD_MORE_PAGE)
+    }
+
+    fun setFind(text: String) = choices.update {
+        if (text == it.find) it else it.copy(find = text, addMoreShown = PlanDay.ADD_MORE_PAGE)
+    }
+
+    /** Ten more of Add more's tasks. */
+    fun showMore() = choices.update { it.copy(addMoreShown = it.addMoreShown + PlanDay.ADD_MORE_PAGE) }
 
     /** What can wait: the next day, written at once, and no longer ticked. */
     fun moveToNextDay(task: Task) {
